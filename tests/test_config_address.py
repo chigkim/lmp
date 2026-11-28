@@ -41,6 +41,7 @@ def test_the_tray_reads_config_toml_on_start_and_restart_alone(tmp_path, monkeyp
     running, calls = set(), []
     monkeypatch.setattr(daemon, "running", lambda port: 123 if port in running else None)
     monkeypatch.setattr(daemon, "listening", lambda host, port: port in running)
+    monkeypatch.setattr(daemon, "asked", lambda args, path, method="GET": {"claude": {"open": 0, "busy": 0}})
     monkeypatch.setattr(daemon, "start", lambda args: calls.append(("start", args.port)) or running.add(args.port))
     monkeypatch.setattr(daemon, "stop", lambda args: calls.append(("stop", args.port)) or running.discard(args.port))
     monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())

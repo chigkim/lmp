@@ -56,3 +56,34 @@ def test_a_window_line_rounds_its_reset_to_the_minute():
     soon = (time.time() // 60 + 30) * 60 - 0.1  # 29:59.9 from the last whole minute
     line = tray.window_line("Claude 5h", plans.line("5h limit:", 5, soon))
     assert line == f"Claude 5h, 95%, in {plans.span(soon + 0.1 - time.time())}, at {plans.when(soon + 0.1)}"
+
+
+def test_the_menu_counts_claude_sessions_and_closes_only_the_idle_ones(monkeypatch):
+    asked = []
+
+    def answer(args, path, method="GET"):
+        asked.append((method, path))
+        return {"closed": 3} if method == "POST" else {"claude": {"open": 5, "busy": 2}}
+    monkeypatch.setattr(tray.daemon, "running", lambda port: 7)
+    monkeypatch.setattr(tray.daemon, "listening", lambda host, port: True)
+    monkeypatch.setattr(tray.daemon, "asked", answer)
+    monkeypatch.setattr(tray.daemon, "stop", lambda args: asked.append("stopped"))
+    monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
+    shown = made()
+    shown.show()
+    assert shown.sessions_line() == "Claude sessions: 5 open, 2 busy" and shown.idle_sessions() == 3
+    shown.act("close-idle")
+    assert ("POST", "/lmp/sessions/close-idle") in asked and "stopped" not in asked
+    assert shown.said == "closed 3 idle Claude sessions"
+
+
+def test_sessions_that_cannot_be_counted_say_why_and_offer_nothing_to_close(monkeypatch):
+    def refused(args, path, method="GET"):
+        raise OSError("the gateway refused the key in config.toml (or GATEWAY_API_KEY)")
+    monkeypatch.setattr(tray.daemon, "running", lambda port: 7)
+    monkeypatch.setattr(tray.daemon, "listening", lambda host, port: True)
+    monkeypatch.setattr(tray.daemon, "asked", refused)
+    shown = made()
+    shown.show()
+    assert shown.sessions_line().startswith("could not count sessions: the gateway refused the key")
+    assert shown.idle_sessions() == 0

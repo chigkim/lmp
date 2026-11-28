@@ -48,11 +48,11 @@ from aiohttp import web
 from claude_agent_sdk import (ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, SdkMcpTool, StreamEvent,
                               create_sdk_mcp_server)
 
+from .daemon import DEFAULT_KEY
 from .home import HOME
 from .pi_prompt import adapt_pi_prompt
 
 DEFAULT_CONFIG = pathlib.Path(__file__).with_name("config.toml")  # written to --config when it is missing
-DEFAULT_KEY = "lm-proxy"   # the API key when neither the environment nor config.toml sets one
 SERVER = "c"                 # the SDK names a tool mcp__SERVER__NAME
 PREFIX = f"mcp__{SERVER}__"
 IDLE = 60 * 60               # seconds a Claude session is kept with nobody using it; matches the 1h cache TTL
@@ -880,6 +880,30 @@ async def claude(model, body):
             yield e
 
 
+def busy(session):
+    """Whether a session is in use: mid-reply, or paused on tool calls its client is running. Closing one ends that
+    client's turn; an idle one is only a conversation kept warm, which the client's next request starts afresh."""
+    return session.lock.locked() or any(s is session for s in ClaudeSession.paused.values())
+
+
+async def sessions(request):
+    """GET /lmp/sessions: how many Claude sessions, each a `claude` child, are open and how many are busy. The Codex
+    side keeps no process; each of its requests is one HTTP call."""
+    live = [s for s in SESSIONS if not s.closed]
+    return web.json_response({"claude": {"open": len(live), "busy": sum(map(busy, live))}})
+
+
+async def close_idle(request):
+    """POST /lmp/sessions/close-idle: close every Claude session nobody is using, and say how many."""
+    idle = [s for s in SESSIONS if not s.closed and not busy(s)]
+    for s in idle:
+        SESSIONS.discard(s)
+        s.close()
+    if idle:
+        log(f"closed {len(idle)} idle Claude session{'s' * (len(idle) != 1)} on request")
+    return web.json_response({"closed": len(idle)})
+
+
 async def reap():
     while True:
         await asyncio.sleep(60)
@@ -1388,7 +1412,8 @@ def serve(host, port, config):
             log(f"ignoring {name} from the environment")
     app = web.Application(client_max_size=64 * 1024 * 1024, middlewares=[keyed(key)])
     app.add_routes([web.post("/v1/responses", responses), web.post("/v1/chat/completions", chat),
-                    web.get("/v1/models", models)])
+                    web.get("/v1/models", models), web.get("/lmp/sessions", sessions),
+                    web.post("/lmp/sessions/close-idle", close_idle)])
     app.on_startup.append(startup)
     app.on_cleanup.append(cleanup)
     log(f"claude: {CLAUDE or 'the SDK default'}")

@@ -16,6 +16,7 @@ import argparse
 import asyncio
 import contextlib
 import ipaddress
+import json
 import os
 import pathlib
 import signal
@@ -24,6 +25,8 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.error
+import urllib.request
 
 from .home import HOME
 
@@ -120,6 +123,7 @@ def born(pid):
 
 
 DEFAULT_HOST, DEFAULT_PORT = "127.0.0.1", 8797
+DEFAULT_KEY = "lm-proxy"  # the API key when neither the environment nor config.toml sets one
 
 
 def configured(args):
@@ -137,6 +141,34 @@ def configured(args):
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ValueError(f"[proxy] port in {path} must be a whole number from 1 to 65535")
     return argparse.Namespace(**{**vars(args), "host": host, "port": port})
+
+
+def key(config):
+    """The key the gateway wants, as it reads it: GATEWAY_API_KEY, else config.toml's [proxy] api_key, else lm-proxy."""
+    path = pathlib.Path(config)
+    try:
+        proxy = tomllib.loads(path.read_text(encoding="utf-8")).get("proxy", {}) if path.exists() else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        proxy = {}
+    found = os.environ.get("GATEWAY_API_KEY") or proxy.get("api_key") or ""
+    return found.strip() if isinstance(found, str) and found.strip() else DEFAULT_KEY
+
+
+def asked(args, path, method="GET"):
+    """The gateway's JSON answer at PATH, asked with its key. A refused key or a gateway that does not answer is an
+    OSError, saying which."""
+    base = url(args.host, args.port).removesuffix("/v1")
+    request = urllib.request.Request(base + path, method=method, data=b"" if method == "POST" else None,
+                                     headers={"Authorization": f"Bearer {key(args.config)}"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as reply:
+            return json.load(reply)
+    except urllib.error.HTTPError as problem:
+        if problem.code == 401:
+            raise OSError("the gateway refused the key in config.toml (or GATEWAY_API_KEY)") from None
+        raise OSError(f"the gateway answered {problem.code}") from None
+    except ValueError:
+        raise OSError("the gateway's answer was not JSON") from None
 
 
 def reachable(host):

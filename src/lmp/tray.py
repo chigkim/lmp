@@ -9,6 +9,10 @@ start or stop runs, and grey when it is stopped. The menu starts, stops and rest
 The address and port are config.toml's [proxy] host and port, as for `lmp`, unless --host or --port is given. They are
 read when the tray starts and on Start and Restart; Restart stops the gateway where it was and starts it anew.
 
+While the gateway runs, the menu says how many Claude sessions it holds open, each a `claude` process, and how many
+are busy: mid-reply, or waiting on tools their client runs. Close idle Claude sessions closes the rest, which only
+costs their next request a fresh start; Restart closes them all. The Codex side keeps no process to close.
+
 The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
 read every 15 minutes unless --plans-every says otherwise, and on Refresh plans. Codex costs nothing to read; Claude
 costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
@@ -52,6 +56,7 @@ class Tray:
         self.args, self.said = args, ""
         self.reconfigure()
         self.state, self.pid = None, None  # no state yet, so the first check shows one
+        self.counts = None  # the gateway's Claude sessions, {"open": n, "busy": n}, or why they could not be counted
         self.busy = threading.Lock()
         self.drawing = threading.RLock()  # the two watch loops and a menu command all redraw; pystray takes one at a time
         self.stopping = threading.Event()
@@ -85,10 +90,25 @@ class Tray:
     def show(self, force=False):
         with self.drawing:
             state, self.pid = self.read()
-            if state == self.state and not force:
+            counts = self.count() if state == "running" else None
+            if (state, counts) == (self.state, self.counts) and not force:
                 return
-            self.state = state
+            self.state, self.counts = state, counts
             self.redraw()
+
+    def count(self):
+        try:
+            return daemon.asked(self.args, "/lmp/sessions")["claude"]
+        except (OSError, LookupError, TypeError) as problem:
+            return f"could not count sessions: {problem}"
+
+    def sessions_line(self):
+        if isinstance(self.counts, dict):
+            return f"Claude sessions: {self.counts['open']} open, {self.counts['busy']} busy"
+        return self.counts or ""
+
+    def idle_sessions(self):
+        return self.counts["open"] - self.counts["busy"] if isinstance(self.counts, dict) else 0
 
     def redraw(self):
         with self.drawing:
@@ -163,13 +183,16 @@ class Tray:
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     try:
-                        if command == "restart":  # stop it where it is, then start it where config.toml says
+                        if command == "close-idle":
+                            closed = daemon.asked(self.args, "/lmp/sessions/close-idle", "POST")["closed"]
+                            print(f"closed {closed} idle Claude session{'s' * (closed != 1)}")
+                        elif command == "stop":
                             daemon.stop(self.args)
-                        if command in ("start", "restart"):
+                        else:  # start, or restart: stop it where it is, then start it where config.toml says
+                            if command == "restart":
+                                daemon.stop(self.args)
                             self.reconfigure()
                             daemon.start(self.args)
-                        else:
-                            daemon.stop(self.args)
                     except Exception as problem:
                         print(f"{command} failed: {problem}")
                 self.said = out.getvalue().strip()
@@ -206,6 +229,11 @@ class Tray:
             item("Start", lambda: self.act("start"), enabled=lambda _: self.state == "stopped", default=True),
             item("Stop", lambda: self.act("stop"), enabled=lambda _: up(_) and idle(_)),
             item("Restart", lambda: self.act("restart"), enabled=lambda _: up(_) and idle(_)),
+            separator,
+            item(lambda _: self.sessions_line(), None, visible=lambda _: self.counts is not None),
+            item(lambda _: f"Close {self.idle_sessions()} idle Claude session{'s' * (self.idle_sessions() != 1)}",
+                 lambda: self.act("close-idle"), enabled=lambda _: self.idle_sessions() > 0 and idle(_),
+                 visible=lambda _: isinstance(self.counts, dict)),
             separator,
             item("Open log", lambda: opened(daemon.log_file(self.args.port)),
                  enabled=lambda _: daemon.log_file(self.args.port).exists()),

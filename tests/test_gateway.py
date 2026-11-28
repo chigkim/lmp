@@ -688,3 +688,24 @@ def test_a_start_and_a_stop_on_one_port_wait_for_each_other(tmp_path, monkeypatc
     for thread in threads:
         thread.join()
     assert [o.split()[1] for o in order] == ["in", "out", "in", "out"]
+
+
+def test_sessions_are_counted_and_only_the_idle_ones_closed(fake):
+    async def run():
+        idle, mid_reply, on_tools, gone = (fake("sonnet", "", [], None) for _ in range(4))
+        gone.closed = True
+        gateway.SESSIONS.update({idle, mid_reply, on_tools, gone})
+        gateway.ClaudeSession.paused["call_1"] = on_tools
+        await mid_reply.lock.acquire()
+        app = web.Application()
+        app.add_routes([web.get("/lmp/sessions", gateway.sessions),
+                        web.post("/lmp/sessions/close-idle", gateway.close_idle)])
+        async with test_utils.TestClient(test_utils.TestServer(app)) as client:
+            counted = await (await client.get("/lmp/sessions")).json()
+            closed = await (await client.post("/lmp/sessions/close-idle")).json()
+            after = await (await client.get("/lmp/sessions")).json()
+        return counted, closed, after, (idle, mid_reply, on_tools)
+    counted, closed, after, (idle, mid_reply, on_tools) = asyncio.run(run())
+    assert counted == {"claude": {"open": 3, "busy": 2}} and closed == {"closed": 1}
+    assert after == {"claude": {"open": 2, "busy": 2}}
+    assert idle.closed and not mid_reply.closed and not on_tools.closed
