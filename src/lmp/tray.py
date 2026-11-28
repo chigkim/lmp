@@ -9,12 +9,13 @@ start or stop runs, and grey when it is stopped. The menu starts, stops and rest
 The address and port are config.toml's [proxy] host and port, as for `lmp`, unless --host or --port is given. They are
 read when the tray starts and on Start and Restart; Restart stops the gateway where it was and starts it anew.
 
-While the gateway runs, the menu says how many Claude sessions it holds open, each a `claude` process, and how many
-are busy: mid-reply, or waiting on tools their client runs. Close idle Claude sessions closes the rest, which only
-costs their next request a fresh start; Restart closes them all. The Codex side keeps no process to close.
+While the gateway runs, the menu offers to close its idle Claude sessions, each a `claude` process; busy ones, mid-reply
+or waiting on tools their client runs, are left alone. Closing one only costs its next request a fresh start; Restart
+closes them all. The Codex side keeps no process to close. A command's output is a notification; the menu shows it only
+when the command failed.
 
 The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
-read every 15 minutes unless --plans-every says otherwise, and on Refresh plans. Codex costs nothing to read; Claude
+read every 15 minutes unless --plans-every says otherwise, and on a click of the `Refreshed Plans 5m ago` line. Codex costs nothing to read; Claude
 costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
 """
 import argparse
@@ -53,9 +54,11 @@ def image(state):
 class Tray:
     def __init__(self, args):
         self.given = args  # --host and --port as given: None for whatever config.toml says
-        self.args, self.said = args, ""
+        self.args, self.said = args, ""  # what the last command printed, for its notification
+        self.alert = ""  # a failure the menu shows: a command's, a check's, or config.toml's
         self.reconfigure()
         self.state, self.pid = None, None  # no state yet, so the first check shows one
+        self.head = None  # the plans' first line as last drawn
         self.counts = None  # the gateway's Claude sessions, {"open": n, "busy": n}, or why they could not be counted
         self.busy = threading.Lock()
         self.drawing = threading.RLock()  # the two watch loops and a menu command all redraw; pystray takes one at a time
@@ -70,10 +73,10 @@ class Tray:
         """Take up config.toml's host and port; a config.toml that cannot be read keeps the last and says why."""
         try:
             self.args = daemon.configured(self.given)
-            if self.said.startswith(("cannot read ", "[proxy] ")):
-                self.said = ""
+            if self.alert.startswith(("cannot read ", "[proxy] ")):
+                self.said = self.alert = ""
         except ValueError as problem:
-            self.said = str(problem)
+            self.said = self.alert = str(problem)
             if self.args.host is None or self.args.port is None:  # nothing read yet: the defaults
                 self.args = argparse.Namespace(**{**vars(self.given), "host": self.given.host or daemon.DEFAULT_HOST,
                                                   "port": self.given.port or daemon.DEFAULT_PORT})
@@ -91,9 +94,10 @@ class Tray:
         with self.drawing:
             state, self.pid = self.read()
             counts = self.count() if state == "running" else None
-            if (state, counts) == (self.state, self.counts) and not force:
+            head = self.plan_lines()[0]  # "5m ago" ages, and a Windows menu is drawn once until the next redraw
+            if (state, counts, head) == (self.state, self.counts, self.head) and not force:
                 return
-            self.state, self.counts = state, counts
+            self.state, self.counts, self.head = state, counts, head
             self.redraw()
 
     def count(self):
@@ -101,11 +105,6 @@ class Tray:
             return daemon.asked(self.args, "/lmp/sessions")["claude"]
         except (OSError, LookupError, TypeError) as problem:
             return f"could not count sessions: {problem}"
-
-    def sessions_line(self):
-        if isinstance(self.counts, dict):
-            return f"Claude sessions: {self.counts['open']} open, {self.counts['busy']} busy"
-        return self.counts or ""
 
     def idle_sessions(self):
         return self.counts["open"] - self.counts["busy"] if isinstance(self.counts, dict) else 0
@@ -126,7 +125,7 @@ class Tray:
 
     def status(self):
         where = daemon.url(self.args.host, self.args.port)
-        return {"running": f"running at {where}, pid {self.pid}",
+        return {"running": f"Listening at {where}",
                 "not answering": f"pid {self.pid} is not answering on port {self.args.port}",
                 "busy": "working...", "stopped": f"stopped (port {self.args.port})"}.get(self.state, "checking...")
 
@@ -137,17 +136,20 @@ class Tray:
             try:
                 self.show()
             except Exception as problem:  # a failed check must not end the loop that shows the next one
-                self.said = f"could not check: {problem}"
+                self.alert = f"could not check: {problem}"
             self.stopping.wait(POLL)
 
     def plan_lines(self):
-        """The menu's plan lines: when they were read, one a window, then any plan that could not be read."""
-        if self.reading.locked() and not self.report:
-            return ["Plans: reading..."]
-        when = self.read_at.strftime("%I:%M %p").lstrip("0") if self.read_at else "not yet"
-        head = f"Plans, read at {when}" + (", reading again..." if self.reading.locked() else "")
+        """The menu's plan lines: how long ago they were read, one a window, then any plan that could not be read."""
+        if self.reading.locked():
+            head = "Refreshing Plans..."
+        elif self.read_at:
+            age = (datetime.now() - self.read_at).total_seconds()
+            head = "Refreshed Plans " + ("just now" if age < 60 else f"{plans.span(age - age % 60)} ago")
+        else:
+            head = "Refresh Plans"
         if self.problem:
-            head += f"; the last reading failed: {self.problem}"
+            head += f"; the last refresh failed: {self.problem}"
         if not self.report:
             return [head]
         return [head] + [window_line(label, window) for label, window in plans.labelled(self.report)] + \
@@ -182,20 +184,23 @@ class Tray:
                 self.show()
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
+                    failed = False
                     try:
                         if command == "close-idle":
                             closed = daemon.asked(self.args, "/lmp/sessions/close-idle", "POST")["closed"]
                             print(f"closed {closed} idle Claude session{'s' * (closed != 1)}")
                         elif command == "stop":
-                            daemon.stop(self.args)
+                            failed = bool(daemon.stop(self.args))
                         else:  # start, or restart: stop it where it is, then start it where config.toml says
                             if command == "restart":
                                 daemon.stop(self.args)
                             self.reconfigure()
-                            daemon.start(self.args)
+                            failed = bool(daemon.start(self.args))
                     except Exception as problem:
                         print(f"{command} failed: {problem}")
+                        failed = True
                 self.said = out.getvalue().strip()
+                self.alert = self.said if failed else ""
             finally:
                 self.busy.release()
             self.show(force=True)  # the state may be the same, but what the command said is new
@@ -215,22 +220,23 @@ class Tray:
         idle = lambda _: self.state != "busy"
 
         def plan(n):
-            # Enabled with no action, so a screen reader reads the line rather than calling it unavailable.
-            return item(lambda _: (self.plan_lines() + [""] * PLAN_LINES)[n], None,
-                        visible=lambda _: n < len(self.plan_lines()))
+            # Enabled with no action, so a screen reader reads the line rather than calling it unavailable. The first
+            # line, how long ago the plans were read, reads them again when clicked.
+            text = lambda _: (self.plan_lines() + [""] * PLAN_LINES)[n]
+            if n == 0:
+                return item(text, lambda: self.wake.set(), enabled=lambda _: not self.reading.locked())
+            return item(text, None, visible=lambda _: n < len(self.plan_lines()))
         return pystray.Menu(
             item(lambda _: self.status(), None),
-            item(lambda _: self.said.splitlines()[-1][:100] if self.said else "", None,
-                 visible=lambda _: bool(self.said)),
+            item(lambda _: self.alert.splitlines()[-1][:100] if self.alert else "", None,
+                 visible=lambda _: bool(self.alert)),
             separator,
             *(plan(n) for n in range(PLAN_LINES)),
-            item("Refresh plans", lambda: self.wake.set(), enabled=lambda _: not self.reading.locked()),
             separator,
             item("Start", lambda: self.act("start"), enabled=lambda _: self.state == "stopped", default=True),
             item("Stop", lambda: self.act("stop"), enabled=lambda _: up(_) and idle(_)),
             item("Restart", lambda: self.act("restart"), enabled=lambda _: up(_) and idle(_)),
             separator,
-            item(lambda _: self.sessions_line(), None, visible=lambda _: self.counts is not None),
             item(lambda _: f"Close {self.idle_sessions()} idle Claude session{'s' * (self.idle_sessions() != 1)}",
                  lambda: self.act("close-idle"), enabled=lambda _: self.idle_sessions() > 0 and idle(_),
                  visible=lambda _: isinstance(self.counts, dict)),

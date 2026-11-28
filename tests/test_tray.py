@@ -1,5 +1,6 @@
 import argparse
 import time
+from datetime import timedelta
 
 from lmp import plans, tray
 
@@ -27,7 +28,7 @@ def test_the_menu_lists_each_window_and_each_plan_that_could_not_be_read(monkeyp
     shown.state = "stopped"
     shown.read_plans()
     head, codex, claude = shown.plan_lines()
-    assert head.startswith("Plans, read at ")
+    assert head == "Refreshed Plans just now"
     assert codex.startswith("Codex 5h, 30%, in 2h") and ", at " in codex
     assert claude == "Claude: could not ask: no answer"
     assert shown.icon.title == "lmp: stopped (port 1)\nCodex 5h 30%"
@@ -43,7 +44,7 @@ def test_a_failed_reading_keeps_the_last_one_and_says_why(monkeypatch):
     monkeypatch.setattr(plans, "asked", failed)
     shown.read_plans()
     lines = shown.plan_lines()
-    assert "the last reading failed: no network" in lines[0] and lines[1].startswith("Codex 5h, 90%, in ")
+    assert "the last refresh failed: no network" in lines[0] and lines[1].startswith("Codex 5h, 90%, in ")
 
 
 def test_a_long_tooltip_is_cut_to_what_windows_shows():
@@ -71,10 +72,10 @@ def test_the_menu_counts_claude_sessions_and_closes_only_the_idle_ones(monkeypat
     monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
     shown = made()
     shown.show()
-    assert shown.sessions_line() == "Claude sessions: 5 open, 2 busy" and shown.idle_sessions() == 3
+    assert shown.status() == "Listening at http://127.0.0.1:1/v1" and shown.idle_sessions() == 3
     shown.act("close-idle")
     assert ("POST", "/lmp/sessions/close-idle") in asked and "stopped" not in asked
-    assert shown.said == "closed 3 idle Claude sessions"
+    assert shown.said == "closed 3 idle Claude sessions" and shown.alert == ""
 
 
 def test_sessions_that_cannot_be_counted_say_why_and_offer_nothing_to_close(monkeypatch):
@@ -85,5 +86,25 @@ def test_sessions_that_cannot_be_counted_say_why_and_offer_nothing_to_close(monk
     monkeypatch.setattr(tray.daemon, "asked", refused)
     shown = made()
     shown.show()
-    assert shown.sessions_line().startswith("could not count sessions: the gateway refused the key")
+    assert shown.counts.startswith("could not count sessions: the gateway refused the key")
     assert shown.idle_sessions() == 0
+
+
+def test_the_plans_line_says_how_long_ago_they_were_read():
+    shown = made()
+    assert shown.plan_lines() == ["Refresh Plans"]
+    shown.report, shown.read_at = ["Now"], tray.datetime.now() - timedelta(minutes=5, seconds=20)
+    assert shown.plan_lines()[0] == "Refreshed Plans 5m ago"
+
+
+def test_only_a_failed_command_is_shown_in_the_menu(monkeypatch):
+    monkeypatch.setattr(tray.daemon, "running", lambda port: None)
+    monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
+    monkeypatch.setattr(tray.daemon, "configured", lambda given: given)
+    monkeypatch.setattr(tray.daemon, "start", lambda args: print("already running on port 1, pid 7") or 0)
+    shown = made()
+    shown.act("start")
+    assert shown.said and shown.alert == ""
+    monkeypatch.setattr(tray.daemon, "start", lambda args: print("the gateway exited with code 1") or 1)
+    shown.act("start")
+    assert shown.alert == "the gateway exited with code 1"
