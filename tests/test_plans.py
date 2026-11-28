@@ -36,42 +36,6 @@ def test_a_window_not_yet_started_reads_as_one_starting_now():
     assert usage.unstarted("Weekly limit:", 123.0) == 123.0
 
 
-def test_an_agy_limit_logged_without_a_fraction_is_used_up(monkeypatch):
-    log = ['"displayName": "Five Hour Limit Remaining"', '"resetTime": "2099-01-01T00:00:00Z"',
-           '"displayName": "Weekly Limit Remaining"', '"resetTime": "2099-01-02T00:00:00Z"',
-           '"remainingFraction": 0.25', '"displayName": "Gemini Models"']
-
-    def agy(argv, timeout, cwd):
-        open(argv[argv.index("--log-file") + 1], "w", encoding="utf-8").write(chr(10).join(log))
-        return 0, ""
-    monkeypatch.setattr(usage, "cli", lambda name: name)
-    monkeypatch.setattr(usage, "ran", agy)
-    group, five, week = usage.agy()
-    assert group.strip() == "Gemini Models"
-    assert (five.left, week.left) == (0, 25)
-
-
-def test_agy_argon_weekly_limit_is_its_own_window(monkeypatch):
-    # The groups as agy 1.4.10 logs them: Argon's one limit is named for the model, not `... Limit Remaining`.
-    log = ['"displayName": "Weekly Limit Remaining"', '"resetTime": "2099-01-02T00:00:00Z"',
-           '"remainingFraction": 1', '"displayName": "Gemini Models"',
-           '"displayName": "Weekly Limit Remaining"', '"resetTime": "2099-01-02T00:00:00Z"',
-           '"remainingFraction": 1', '"displayName": "Claude and GPT models"',
-           '"displayName": "Gemini 4 Argon Weekly Limit"', '"resetTime": "2099-01-03T00:00:00Z"',
-           '"remainingFraction": 0.375', '"displayName": "Gemini 4 Argon"',
-           '"displayName": "Gemini 4 Argon (Medium)"']
-
-    def agy(argv, timeout, cwd):
-        open(argv[argv.index("--log-file") + 1], "w", encoding="utf-8").write(chr(10).join(log))
-        return 0, ""
-    monkeypatch.setattr(usage, "cli", lambda name: name)
-    monkeypatch.setattr(usage, "ran", agy)
-    report = ["Now", "agy"] + usage.agy()
-    # Argon's window sits under Gemini's, though the log has Claude and GPT between them.
-    assert [(label, window.left) for label, window in usage.labelled(report)] == [
-        ("agy Gemini week", 100), ("agy Argon week", 38), ("agy Claude and GPT week", 100)]
-
-
 def test_a_claude_window_this_does_not_name_is_left_out_not_read_as_a_group(monkeypatch):
     event = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
         "seven_day_opus": {"utilization": 0.5, "resetsAt": 4102444800},
@@ -157,9 +121,6 @@ def test_the_usage_request_follows_no_redirect():
 
 def test_each_window_is_labelled_for_its_plan_and_group():
     soon = time.time() + usage.FIVE_HOURS * 0.5
-    report = ["Now", "Codex", usage.line("5h limit:", 70, soon),
-              "agy", usage.Group("  Gemini Models"), usage.line("5h limit:", 20, soon, indent="    "),
-              usage.Group("  Claude and GPT models"), usage.line("5h limit:", 0, soon, indent="    "),
+    report = ["Now", "Codex", usage.line("5h limit:", 70, soon), usage.line("Weekly limit:", 40, soon),
               "Claude", "  could not ask: no answer"]
-    assert [(label, window.left, window.spare) for label, window in usage.labelled(report)] == [
-        ("Codex 5h", 30, -20), ("agy Gemini 5h", 80, 30), ("agy Claude and GPT 5h", 100, 50)]
+    assert [(label, window.left) for label, window in usage.labelled(report)] == [("Codex 5h", 30), ("Codex week", 60)]

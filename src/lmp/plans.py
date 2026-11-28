@@ -1,19 +1,16 @@
-"""What each plan's windows have left: Claude, Codex and agy, read for the tray.
+"""What the Claude and Codex plans the gateway spends have left, read for the tray.
 
-Codex and agy are read without running a model: `codex app-server` answers `account/rateLimits/read`, and `agy models`
-logs its quota. Claude is read from the endpoint its own `/usage` reads, with the CLI's login token held in memory for
-the one request and never printed or stored; a tiny Haiku call is the fallback when that request fails. The three run
-at once.
+Codex is read without running a model: `codex app-server` answers `account/rateLimits/read`. Claude is read from the
+endpoint its own `/usage` reads, with the CLI's login token held in memory for the one request and never printed or
+stored; a tiny Haiku call is the fallback when that request fails. The two run at once.
 """
 import http.client
 import json
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
@@ -70,8 +67,7 @@ def span(seconds):
 # What each window is called in the tray.
 LABELS = {"claude_5h": "Claude 5h", "claude_week": "Claude week",
           "claude_week_fable": "Claude Fable week", "codex_5h": "Codex 5h",
-          "codex_week": "Codex week", "agy_5h": "agy Gemini 5h", "agy_week": "agy Gemini week",
-          "agy_week_argon": "agy Argon week"}
+          "codex_week": "Codex week"}
 
 WEEK = 7 * 24 * 3600
 FIVE_HOURS = 5 * 3600
@@ -79,10 +75,6 @@ FIVE_HOURS = 5 * 3600
 
 class Window(str):
     """A printed window line that keeps its figures for the ledger and the table."""
-
-
-class Group(str):
-    """The line naming one of a plan's model groups, as agy has three, above that group's windows."""
 
 
 def line(label, used, resets, indent="  "):
@@ -282,79 +274,10 @@ def codex():
     return out
 
 
-def agy():
-    """agy's quota, out of the verbose log of `agy models`.
-
-    Listing models runs no model, so this one costs nothing. At `-v=3` the
-    log carries each model group's limits: a run of `... Limit Remaining`
-    entries, each with its fraction and reset, closed by the group's own
-    `displayName`. A limit of one model, as `Gemini 4 Argon Weekly Limit`,
-    is a window of its own, `week_argon`, as Claude's Fable week is.
-    """
-    # `agy models` can exit before its quota request is answered, which
-    # leaves the log without it; asking costs nothing, so ask again.
-    # The verbose log is removed however the run ends, a timeout included,
-    # since nothing promises a level-3 log holds no header worth keeping.
-    for _ in range(3):
-        folder = pathlib.Path(tempfile.mkdtemp())
-        log = folder / "agy.log"
-        try:
-            ran([cli("agy"), "-v=3", "--log-file", str(log), "models"],
-                120, pathlib.Path.home())
-            text = (log.read_text(encoding="utf-8", errors="replace")
-                    if log.exists() else "")
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
-        if "Limit Remaining" in text:
-            break
-    field = re.compile(r'"(displayName|resetTime|remainingFraction)": '
-                       r'"?([^",\r\n]+)"?')
-    # The quota is fetched more than once a run, so a later reading of a
-    # group replaces the earlier one.
-    groups, limits, current = {}, [], {}
-    for name, value in field.findall(text):
-        if name == "displayName" and value.endswith(("Limit Remaining", "Weekly Limit")):
-            current = {"label": value}
-            limits.append(current)
-        elif name == "displayName" and limits:
-            readings = []
-            for limit in sorted(limits, key=lambda l: l["label"] != "Five "
-                                "Hour Limit Remaining"):
-                if "reset" not in limit:
-                    continue
-                # A fraction of nought may be left out of the log's JSON,
-                # as protobuf leaves out a zero, so a limit with a reset and
-                # no fraction is one used up.
-                limit.setdefault("fraction", 0.0)
-                model = value.split()[-1]
-                scoped = not limit["label"].endswith("Limit Remaining")
-                label = ("5h limit:" if limit["label"].startswith("Five")
-                         else f"Weekly {model} limit:" if scoped
-                         else "Weekly limit:")
-                window = line(label, 100 - limit["fraction"] * 100,
-                              limit["reset"], indent="    ")
-                if scoped:
-                    window.kind = f"week_{model.lower()}"
-                readings.append(window)
-            groups[value] = readings
-            limits, current = [], {}
-        elif name == "remainingFraction" and current:
-            current["fraction"] = float(value)
-        elif name == "resetTime" and current:
-            current["reset"] = datetime.fromisoformat(
-                value.replace("Z", "+00:00")).timestamp()
-    out = []
-    # The Gemini groups first, in the log's order, so Argon's sits under Gemini's rather than after Claude and GPT.
-    for group, readings in sorted(groups.items(), key=lambda item: "Gemini" not in item[0]):
-        out += [Group(f"  {group}")] + readings
-    return out or ["  no quota in the agy log"]
-
-
 def asked():
-    """The printed report: the three plans asked at once."""
-    with ThreadPoolExecutor(3) as pool:
-        futures = {"Claude": pool.submit(claude), "Codex": pool.submit(codex),
-                   "agy": pool.submit(agy)}
+    """The report: both plans asked at once."""
+    with ThreadPoolExecutor(2) as pool:
+        futures = {"Claude": pool.submit(claude), "Codex": pool.submit(codex)}
         report = [datetime.now().strftime("Now %I:%M %p on %d %b")
                   .replace(" 0", " ")]
         for name, future in futures.items():
@@ -368,15 +291,12 @@ def asked():
 
 def labelled(report):
     """(label, Window) for each window the report read, in its order."""
-    plan, group = "", ""
+    plan = ""
     for row in report[1:]:
         if not row.startswith(" "):
-            plan, group = row, ""
-        elif isinstance(row, Group):
-            group = row.strip().removesuffix(" Models").removesuffix(" models")
+            plan = row
         elif isinstance(row, Window):
-            key = f"{plan.lower()}_{row.kind}" if not group or "Gemini" in group else None
-            yield LABELS.get(key, " ".join(filter(None, (plan, group, row.kind)))), row
+            yield LABELS.get(f"{plan.lower()}_{row.kind}", f"{plan} {row.kind}"), row
 
 
 def unread(report):
@@ -385,6 +305,6 @@ def unread(report):
     for row in report[1:]:
         if not row.startswith(" "):
             plan = row
-        elif not isinstance(row, (Group, Window)):
+        elif not isinstance(row, Window):
             said.append(f"{plan}: {row.strip()}")
     return said

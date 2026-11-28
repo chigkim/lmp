@@ -6,9 +6,9 @@ The icon is green while the gateway answers, red when its process lives but its 
 start or stop runs, and grey when it is stopped. The menu starts, stops and restarts it as `lmp start`, `lmp stop` and
 `lmp restart` do, and opens its console log and config.toml. Quitting the tray leaves the gateway as it is.
 
-The menu also lists what each plan's windows have left: percent left, and when each resets. They are read every 15
-minutes unless --plans-every says otherwise, and on Refresh plans. Codex and agy cost nothing to read; Claude costs
-nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
+The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
+read every 15 minutes unless --plans-every says otherwise, and on Refresh plans. Codex costs nothing to read; Claude
+costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
 """
 import argparse
 import contextlib
