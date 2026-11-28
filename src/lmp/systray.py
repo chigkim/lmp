@@ -89,6 +89,17 @@ def prepared():
     accessible()
 
 
+def copied(text):
+    """Put TEXT, which is ASCII, on the clipboard with the system's own copy command."""
+    if sys.platform == "win32":
+        command = ["clip"]
+    elif sys.platform == "darwin":
+        command = ["pbcopy"]
+    else:
+        command = ["xclip", "-selection", "clipboard"]
+    subprocess.run(command, input=text.encode("ascii"), check=True, timeout=5)
+
+
 def opened(path):
     """Open PATH in the app the system gives its type."""
     if sys.platform == "win32":

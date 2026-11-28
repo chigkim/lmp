@@ -73,10 +73,23 @@ def test_the_menu_counts_claude_sessions_and_closes_only_the_idle_ones(monkeypat
     monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
     shown = made()
     shown.show()
-    assert shown.status() == "Listening at http://127.0.0.1:1/v1" and shown.idle_sessions() == 3
+    assert shown.status() == "Listening" and shown.idle_sessions() == 3
     shown.act("close-idle")
     assert ("POST", "/lmp/sessions/close-idle") in asked and "stopped" not in asked
     assert shown.said == "closed 3 idle Claude sessions" and shown.alert == ""
+
+
+def test_the_host_line_copies_the_gateway_url_and_says_so(monkeypatch):
+    copied, said = [], []
+    monkeypatch.setattr(tray, "copied", copied.append)
+    shown = made()
+    shown.icon.HAS_NOTIFICATION = True
+    shown.icon.notify = lambda text, title: said.append(text)
+    shown.copy_url()
+    assert copied == ["http://127.0.0.1:1/v1"] and said == ["copied http://127.0.0.1:1/v1"]
+    monkeypatch.setattr(tray, "copied", lambda text: (_ for _ in ()).throw(OSError("no clip")))
+    shown.copy_url()
+    assert said[-1] == "could not copy http://127.0.0.1:1/v1: no clip"
 
 
 def test_sessions_that_cannot_be_counted_say_why_and_offer_nothing_to_close(monkeypatch):
