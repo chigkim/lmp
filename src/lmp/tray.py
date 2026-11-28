@@ -5,6 +5,11 @@
 The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while a
 start or stop runs, and grey when it is stopped. The menu starts, stops and restarts it as `lmp start`, `lmp stop` and
 `lmp restart` do, and opens its console log and config.toml. Quitting the tray leaves the gateway as it is.
+
+The menu also lists what each plan's windows have left, as `lma usage` reads them: percent left, the spare against an
+even pace, and when each resets. They are read every 15 minutes unless --plans-every says otherwise, and on Refresh
+plans. Codex and agy cost nothing to read; Claude costs nothing while its usage endpoint answers, and a one-word Haiku
+call when it does not.
 """
 import argparse
 import contextlib
@@ -12,12 +17,16 @@ import io
 import os
 import sys
 import threading
+import time
+from datetime import datetime
 
-from . import daemon
+from . import daemon, plans
 from .home import HOME
 from .systray import on_main, opened, prepared
 
 POLL = 3  # seconds between status checks
+TIP = 127  # Windows cuts a tooltip at 127 characters
+PLAN_LINES = 16  # pystray menus are fixed in length, so the plan lines are this many slots, the unused ones hidden
 COLORS = {"running": (46, 160, 67), "not answering": (200, 50, 50), "busy": (230, 160, 0), "stopped": (128, 128, 128)}
 
 
@@ -33,9 +42,13 @@ class Tray:
         self.args = args
         self.state, self.pid, self.said = None, None, ""  # no state yet, so the first check shows one
         self.busy = threading.Lock()
-        self.drawing = threading.Lock()  # the watch loop and a menu command both redraw; pystray takes one at a time
+        self.drawing = threading.RLock()  # the two watch loops and a menu command all redraw; pystray takes one at a time
         self.stopping = threading.Event()
         self.icon = None
+        self.every = args.plans_every * 60
+        self.report, self.read_at, self.problem = None, None, ""
+        self.reading = threading.Lock()
+        self.wake = threading.Event()
 
     def read(self):
         """The gateway's state now, from its pid file and its port."""
@@ -52,8 +65,17 @@ class Tray:
             if state == self.state and not force:
                 return
             self.state = state
-            picture, title = image(state), f"lmp: {self.status()}"[:127]  # Windows cuts a tooltip at 127 characters
+            self.redraw()
+
+    def redraw(self):
+        with self.drawing:
+            picture, title = image(self.state or "stopped"), self.tooltip()
             on_main(lambda: self.draw(picture, title))
+
+    def tooltip(self):
+        windows = [f"{label} {window.left}%" for label, window in plans.labelled(self.report)] if self.report else []
+        text = f"lmp: {self.status()}" + ("\n" + ", ".join(windows) if windows else "")
+        return text if len(text) <= TIP else text[:TIP - 3] + "..."
 
     def draw(self, picture, title):
         self.icon.icon, self.icon.title = picture, title
@@ -67,12 +89,47 @@ class Tray:
 
     def watch(self, icon):
         icon.visible = True
+        threading.Thread(target=self.watch_plans, daemon=True).start()
         while not self.stopping.is_set():
             try:
                 self.show()
             except Exception as problem:  # a failed check must not end the loop that shows the next one
                 self.said = f"could not check: {problem}"
             self.stopping.wait(POLL)
+
+    def plan_lines(self):
+        """The menu's plan lines: when they were read, one a window, then any plan that could not be read."""
+        if self.reading.locked() and not self.report:
+            return ["Plans: reading..."]
+        when = self.read_at.strftime("%I:%M %p").lstrip("0") if self.read_at else "not yet"
+        head = f"Plans, read at {when}" + (", reading again..." if self.reading.locked() else "")
+        if self.problem:
+            head += f"; the last reading failed: {self.problem}"
+        if not self.report:
+            return [head]
+        windows = [f"{label}: {window.left}% left, {window.spare:+}% spare, resets in "
+                   f"{plans.span(window.resets - time.time())}" for label, window in plans.labelled(self.report)]
+        return [head] + windows + plans.unread(self.report)
+
+    def read_plans(self):
+        """Read every plan now, unless a reading is already going; the last reading is kept if this one fails."""
+        if not self.reading.acquire(blocking=False):
+            return
+        try:
+            self.redraw()
+            try:
+                self.report, self.read_at, self.problem = plans.asked(), datetime.now(), ""
+            except Exception as problem:
+                self.problem = str(problem)[:100]
+        finally:
+            self.reading.release()
+        self.redraw()
+
+    def watch_plans(self):
+        while not self.stopping.is_set():
+            self.read_plans()
+            self.wake.wait(self.every)
+            self.wake.clear()
 
     def act(self, command):
         """Run `lmp start`, `stop` or `restart` off the menu's thread, and say what it printed."""
@@ -97,6 +154,7 @@ class Tray:
 
     def quit(self, icon):
         self.stopping.set()
+        self.wake.set()
         icon.stop()
 
     def menu(self):
@@ -104,10 +162,18 @@ class Tray:
         item, separator = pystray.MenuItem, pystray.Menu.SEPARATOR
         up = lambda _: self.state in ("running", "not answering")
         idle = lambda _: self.state != "busy"
+
+        def plan(n):
+            # Enabled with no action, so a screen reader reads the line rather than calling it unavailable.
+            return item(lambda _: (self.plan_lines() + [""] * PLAN_LINES)[n], None,
+                        visible=lambda _: n < len(self.plan_lines()))
         return pystray.Menu(
-            item(lambda _: self.status(), None, enabled=False),
-            item(lambda _: self.said.splitlines()[-1][:100] if self.said else "", None, enabled=False,
+            item(lambda _: self.status(), None),
+            item(lambda _: self.said.splitlines()[-1][:100] if self.said else "", None,
                  visible=lambda _: bool(self.said)),
+            separator,
+            *(plan(n) for n in range(PLAN_LINES)),
+            item("Refresh plans", lambda: self.wake.set(), enabled=lambda _: not self.reading.locked()),
             separator,
             item("Start", lambda: self.act("start"), enabled=lambda _: self.state == "stopped", default=True),
             item("Stop", lambda: self.act("stop"), enabled=lambda _: up(_) and idle(_)),
@@ -132,7 +198,9 @@ def main(argv=None):
     parser.add_argument("--host", default="127.0.0.1", help="the address `lmp start` is given (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8797)
     parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmg/config.toml)")
+    parser.add_argument("--plans-every", type=float, default=15, help="minutes between plan readings (default: 15)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    args.plans_every = max(args.plans_every, 1)
     prepared()
     Tray(args).run()
     return 0

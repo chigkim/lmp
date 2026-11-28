@@ -1,0 +1,165 @@
+import pytest
+import json
+import http.client
+import io
+import urllib.error
+import urllib.request
+import time
+
+from lmp import plans as usage
+
+
+def test_a_window_spent_evenly_is_on_pace():
+    halfway = time.time() + usage.FIVE_HOURS / 2
+    window = usage.line("5h limit:", 50, halfway)
+    assert (window.left, window.kind) == (50, "5h")
+    assert "even pace 50%, 0% to spare" in window
+
+
+def test_a_length_of_time_is_its_two_largest_units():
+    assert usage.span(8 * 60) == "8m"
+    assert usage.span(20 * 3600) == "20h"
+    assert usage.span(2 * 3600 + 42 * 60) == "2h42m"
+    assert usage.span(3 * 86400 + 4 * 3600 + 5 * 60) == "3d4h"
+    assert usage.span(10) == "0m"
+
+
+def test_a_window_spent_early_is_over_pace():
+    window = usage.line("Weekly limit:", 60, time.time() + usage.WEEK * 0.9)
+    assert window.kind == "week"
+    assert "even pace 90%, 50% over pace" in window
+
+
+def test_a_window_not_yet_started_reads_as_one_starting_now():
+    window = usage.line("5h limit:", 0, usage.unstarted("5h limit:", None))
+    assert (window.left, round(window.resets - time.time())) == (100, usage.FIVE_HOURS)
+    assert usage.unstarted("Weekly limit:", 123.0) == 123.0
+
+
+def test_an_agy_limit_logged_without_a_fraction_is_used_up(monkeypatch):
+    log = ['"displayName": "Five Hour Limit Remaining"', '"resetTime": "2099-01-01T00:00:00Z"',
+           '"displayName": "Weekly Limit Remaining"', '"resetTime": "2099-01-02T00:00:00Z"',
+           '"remainingFraction": 0.25', '"displayName": "Gemini Models"']
+
+    def agy(argv, timeout, cwd):
+        open(argv[argv.index("--log-file") + 1], "w", encoding="utf-8").write(chr(10).join(log))
+        return 0, ""
+    monkeypatch.setattr(usage, "cli", lambda name: name)
+    monkeypatch.setattr(usage, "ran", agy)
+    group, five, week = usage.agy()
+    assert group.strip() == "Gemini Models"
+    assert (five.left, week.left) == (0, 25)
+
+
+def test_agy_argon_weekly_limit_is_its_own_window(monkeypatch):
+    # The groups as agy 1.4.10 logs them: Argon's one limit is named for the model, not `... Limit Remaining`.
+    log = ['"displayName": "Weekly Limit Remaining"', '"resetTime": "2099-01-02T00:00:00Z"',
+           '"remainingFraction": 1', '"displayName": "Gemini Models"',
+           '"displayName": "Weekly Limit Remaining"', '"resetTime": "2099-01-02T00:00:00Z"',
+           '"remainingFraction": 1', '"displayName": "Claude and GPT models"',
+           '"displayName": "Gemini 4 Argon Weekly Limit"', '"resetTime": "2099-01-03T00:00:00Z"',
+           '"remainingFraction": 0.375', '"displayName": "Gemini 4 Argon"',
+           '"displayName": "Gemini 4 Argon (Medium)"']
+
+    def agy(argv, timeout, cwd):
+        open(argv[argv.index("--log-file") + 1], "w", encoding="utf-8").write(chr(10).join(log))
+        return 0, ""
+    monkeypatch.setattr(usage, "cli", lambda name: name)
+    monkeypatch.setattr(usage, "ran", agy)
+    report = ["Now", "agy"] + usage.agy()
+    # Argon's window sits under Gemini's, though the log has Claude and GPT between them.
+    assert [(label, window.left) for label, window in usage.labelled(report)] == [
+        ("agy Gemini week", 100), ("agy Argon week", 38), ("agy Claude and GPT week", 100)]
+
+
+def test_a_claude_window_this_does_not_name_is_left_out_not_read_as_a_group(monkeypatch):
+    event = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+        "seven_day_opus": {"utilization": 0.5, "resetsAt": 4102444800},
+        "five_hour": {"utilization": 0.2, "resetsAt": 4102444800},
+        "seven_day": {"utilization": 0.1, "resetsAt": 4102444800}}}}
+    monkeypatch.setattr(usage, "cli", lambda name: name)
+    monkeypatch.setattr(usage, "ran", lambda argv, timeout, cwd: (0, json.dumps(event)))
+    lines = usage._claude_by_call()
+    assert [line.split(":")[0].strip() for line in lines] == ["5h limit", "Weekly limit"]
+
+
+class Server:
+    """A `codex app-server` that answers from a script."""
+
+    def __init__(self, replies):
+        self.stdin = self
+        self.stdout = iter(json.dumps(reply) + "\n" for reply in replies)
+
+    def write(self, text):
+        pass
+
+    def flush(self):
+        pass
+
+
+def test_a_codex_window_not_yet_started_reads_as_one_starting_now(monkeypatch):
+    limits = {"primary": {"usedPercent": 0, "resetsAt": None},
+              "secondary": {"usedPercent": 40, "resetsAt": 4102444800}}
+    monkeypatch.setattr(usage, "cli", lambda name: name)
+    monkeypatch.setattr(usage, "kill", lambda server: None)
+    monkeypatch.setattr(usage.subprocess, "Popen", lambda *a, **k: Server(
+        [{"id": 1, "result": {}}, {"id": 2, "result": {"rateLimits": limits}}]))
+    five, week = usage.codex()
+    assert (five.left, round(five.resets - time.time())) == (100, usage.FIVE_HOURS)
+    assert (week.left, week.resets) == (60, 4102444800)
+
+
+def claude_endpoint(monkeypatch, tmp_path, opened):
+    login = {"claudeAiOauth": {"accessToken": "sk-secret", "expiresAt": 4102444800000}}
+    (tmp_path / "login.json").write_text(json.dumps(login), encoding="utf-8")
+    monkeypatch.setattr(usage, "CREDENTIALS", tmp_path / "login.json")
+    monkeypatch.setattr(usage.OPENER, "open", opened)
+    monkeypatch.setattr(usage, "_claude_by_call", lambda: ["  by call"])
+
+
+@pytest.mark.parametrize("problem", [http.client.IncompleteRead(b""),
+                                     urllib.error.HTTPError(usage.USAGE, 302, "Found", {}, None)])
+def test_a_claude_request_that_fails_falls_back_to_the_call(monkeypatch, tmp_path, problem):
+    def opened(request, timeout):
+        raise problem
+    claude_endpoint(monkeypatch, tmp_path, opened)
+    assert usage.claude() == ["  by call"]
+
+
+@pytest.mark.parametrize("body", ['{"five_hour": {"utilization": null, "resets_at": null}}', '[1]'])
+def test_a_claude_reply_of_another_shape_falls_back_to_the_call(monkeypatch, tmp_path, body):
+    claude_endpoint(monkeypatch, tmp_path, lambda request, timeout: io.BytesIO(body.encode()))
+    assert usage.claude() == ["  by call"]
+
+
+def test_the_claude_token_is_in_the_header_and_in_no_line(monkeypatch, tmp_path):
+    sent = []
+
+    def opened(request, timeout):
+        sent.append(request.get_header("Authorization"))
+        return io.BytesIO(b'{"five_hour": {"utilization": 20, "resets_at": "2099-01-01T00:00:00+00:00"}}')
+    claude_endpoint(monkeypatch, tmp_path, opened)
+    [five] = usage.claude()
+    assert sent == ["Bearer sk-secret"] and five.left == 80 and "sk-secret" not in str(five)
+
+
+def test_what_could_not_be_read_is_named_for_its_plan():
+    report = ["Now", "Claude", usage.line("5h limit:", 10, time.time() + 60), "Codex", "  could not ask: gone"]
+    assert usage.unread(report) == ["Codex: could not ask: gone"]
+
+
+def test_the_usage_request_follows_no_redirect():
+    # The redirect handler is asked for the next request and must give none, so the Authorization header goes nowhere.
+    handler = next(h for h in usage.OPENER.handlers if isinstance(h, urllib.request.HTTPRedirectHandler))
+    request = urllib.request.Request(usage.USAGE, headers={"Authorization": "Bearer secret"})
+    assert handler.redirect_request(request, None, 302, "Found", {}, "https://elsewhere.example/") is None
+
+
+def test_each_window_is_labelled_for_its_plan_and_group():
+    soon = time.time() + usage.FIVE_HOURS * 0.5
+    report = ["Now", "Codex", usage.line("5h limit:", 70, soon),
+              "agy", usage.Group("  Gemini Models"), usage.line("5h limit:", 20, soon, indent="    "),
+              usage.Group("  Claude and GPT models"), usage.line("5h limit:", 0, soon, indent="    "),
+              "Claude", "  could not ask: no answer"]
+    assert [(label, window.left, window.spare) for label, window in usage.labelled(report)] == [
+        ("Codex 5h", 30, -20), ("agy Gemini 5h", 80, 30), ("agy Claude and GPT 5h", 100, 50)]

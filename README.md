@@ -12,7 +12,7 @@ It was split out of [lmg](https://github.com/chigkim/lmg), whose job and usage c
 | `lmp restart` | Stop, then start. |
 | `lmp status` | Exit 0 when running, 3 when not. |
 | `lmp models` | The models each harness lists, as `/v1/models` would; the gateway need not be running. |
-| `lmp-tray` | A tray icon that starts, stops and watches the gateway. |
+| `lmp-tray` | A tray icon that starts, stops and watches the gateway, and shows what each plan has left. |
 
 ## Install
 
@@ -36,6 +36,8 @@ uv tool install -e .
 | grey | It is stopped. |
 
 The menu shows the status and the last thing a command said, and has Start (on Windows also what a left click does; on macOS a click opens the menu), Stop, Restart, Open log and Open config.toml. Quitting the tray leaves the gateway as it is. The tray checks every 3 seconds, so a gateway started or stopped from the command line shows up there too.
+
+The menu also lists every window of the Claude, Codex and agy plans, one line each, as `lma usage` reads them: percent left, the spare against an even pace (+ ahead, - behind) and when it resets, such as `Codex week: 96% left, +41% spare, resets in 3d20h`. A plan that could not be read gets a line saying why. The tooltip shows the percent left of each window, cut at Windows' 127 characters. The plans are read when the tray starts, every 15 minutes after that (`--plans-every MINUTES`, at least 1), and on Refresh plans. If a reading fails, the last one stays and the menu says the newest one failed. Codex and agy cost nothing to read. Claude costs nothing while its usage endpoint answers, and falls back to a one-word Haiku call when it does not. The reader is a copy of lma's, without its ledger, so lmp does not need lma installed; a change to one belongs in both. The tray keeps no record of its readings.
 
 On Windows, `lmp-tray` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. On macOS, run `lmp-tray &` from a terminal, or add it to Login Items. The macOS side uses pystray's AppKit backend, with every change to the icon made on the main thread as AppKit requires; it has not been tested on a Mac yet.
 
