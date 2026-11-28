@@ -274,10 +274,11 @@ def codex():
     return out
 
 
-def asked():
-    """The report: both plans asked at once."""
+def asked(names=("Claude", "Codex")):
+    """The report: the named plans, Claude's and Codex's unless told otherwise, asked at once."""
+    readers = {"Claude": claude, "Codex": codex}
     with ThreadPoolExecutor(2) as pool:
-        futures = {"Claude": pool.submit(claude), "Codex": pool.submit(codex)}
+        futures = {name: pool.submit(readers[name]) for name in readers if name in names}
         report = [datetime.now().strftime("Now %I:%M %p on %d %b")
                   .replace(" 0", " ")]
         for name, future in futures.items():

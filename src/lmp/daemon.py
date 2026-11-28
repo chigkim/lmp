@@ -324,9 +324,9 @@ def status(args):
     return 3
 
 
-def models(args):
-    """Print every model the harnesses list, one provider/NAME a line, asking them now rather than the gateway.
-    Exit 0 when each answered, 1 when one could not (the rest are still printed), 3 when none did."""
+def listed():
+    """{provider: its model names, or the exception that kept it from listing them}, asking the harnesses now rather
+    than the gateway, so it answers whether the gateway runs or not."""
     import aiohttp
     from . import gateway
 
@@ -334,15 +334,22 @@ def models(args):
         os.makedirs(gateway.WORKDIR, exist_ok=True)
         async with aiohttp.ClientSession() as gateway.HTTP:
             return await asyncio.gather(*(lister() for lister in gateway.LISTERS.values()), return_exceptions=True)
+    return dict(zip(gateway.LISTERS, asyncio.run(asked())))
+
+
+def models(args):
+    """Print every model the harnesses list, one provider/NAME a line, asking them now rather than the gateway.
+    Exit 0 when each answered, 1 when one could not (the rest are still printed), 3 when none did."""
+    found_all = listed()
     failed = 0
-    for provider, found in zip(gateway.LISTERS, asyncio.run(asked())):
+    for provider, found in found_all.items():
         if isinstance(found, BaseException):
             print(f"{provider}: {type(found).__name__}: {found}", file=sys.stderr)
             failed += 1
             continue
         for name in found:
             print(f"{provider}/{name}")
-    return 3 if failed == len(gateway.LISTERS) else int(bool(failed))
+    return 3 if failed == len(found_all) else int(bool(failed))
 
 
 def main(argv=None):

@@ -15,7 +15,9 @@ closes them all. The Codex side keeps no process to close. A command's output is
 when the command failed.
 
 The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
-read every 15 minutes unless --plans-every says otherwise, and on a click of the `Refreshed Plans 5m ago` line. Codex costs nothing to read; Claude
+read every 15 minutes unless --plans-every says otherwise, and on a click of the `Refreshed Plans 5m ago` line. Which
+providers list models is asked when the tray starts and on Start and Restart; a provider that lists none gets no plan
+lines, and with no Claude no session item either. If neither lists any, both are shown, saying why they cannot be read. Codex costs nothing to read; Claude
 costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
 """
 import argparse
@@ -33,6 +35,7 @@ from .systray import on_main, opened, prepared
 
 POLL = 3  # seconds between status checks
 TIP = 127  # Windows cuts a tooltip at 127 characters
+PLANS = {"anthropic": "Claude", "openai": "Codex"}  # a provider and the plan it spends
 PLAN_LINES = 16  # pystray menus are fixed in length, so the plan lines are this many slots, the unused ones hidden
 COLORS = {"running": (46, 160, 67), "not answering": (200, 50, 50), "busy": (230, 160, 0), "stopped": (128, 128, 128)}
 
@@ -68,6 +71,8 @@ class Tray:
         self.report, self.read_at, self.problem = None, None, ""
         self.reading = threading.Lock()
         self.wake = threading.Event()
+        self.shown = set(PLANS.values())  # the plans whose provider lists models; both until that is known
+        self.find = True  # ask which providers list models before the next reading
 
     def reconfigure(self):
         """Take up config.toml's host and port; a config.toml that cannot be read keeps the last and says why."""
@@ -161,13 +166,24 @@ class Tray:
             return
         try:
             self.redraw()
+            if self.find:
+                self.find = False
+                self.shown = self.available()
             try:
-                self.report, self.read_at, self.problem = plans.asked(), datetime.now(), ""
+                self.report, self.read_at, self.problem = plans.asked(tuple(self.shown)), datetime.now(), ""
             except Exception as problem:
                 self.problem = str(problem)[:100]
         finally:
             self.reading.release()
         self.redraw()
+
+    def available(self):
+        """The plans whose provider lists at least one model; every plan when none does, so the menu says why."""
+        try:
+            found = daemon.listed()
+        except Exception:
+            return set(PLANS.values())
+        return {PLANS[p] for p, names in found.items() if isinstance(names, list) and names} or set(PLANS.values())
 
     def watch_plans(self):
         while not self.stopping.is_set():
@@ -196,6 +212,8 @@ class Tray:
                                 daemon.stop(self.args)
                             self.reconfigure()
                             failed = bool(daemon.start(self.args))
+                            self.find = True  # which providers a fresh gateway serves, and so which plans to show
+                            self.wake.set()
                     except Exception as problem:
                         print(f"{command} failed: {problem}")
                         failed = True
@@ -239,7 +257,7 @@ class Tray:
             separator,
             item(lambda _: f"Close {self.idle_sessions()} idle Claude session{'s' * (self.idle_sessions() != 1)}",
                  lambda: self.act("close-idle"), enabled=lambda _: self.idle_sessions() > 0 and idle(_),
-                 visible=lambda _: isinstance(self.counts, dict)),
+                 visible=lambda _: isinstance(self.counts, dict) and "Claude" in self.shown),
             separator,
             item("Open log", lambda: opened(daemon.log_file(self.args.port)),
                  enabled=lambda _: daemon.log_file(self.args.port).exists()),

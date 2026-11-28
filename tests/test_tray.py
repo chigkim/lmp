@@ -17,13 +17,14 @@ def made(**options):
     args = argparse.Namespace(host="127.0.0.1", port=1, config="c.toml", plans_every=15, **options)
     found = tray.Tray(args)
     found.icon = Icon()
+    found.find = False  # no harness asked for its models unless a test says so
     return found
 
 
 def test_the_menu_lists_each_window_and_each_plan_that_could_not_be_read(monkeypatch):
     soon = time.time() + plans.FIVE_HOURS * 0.5
     report = ["Now", "Codex", plans.line("5h limit:", 70, soon), "Claude", "  could not ask: no answer"]
-    monkeypatch.setattr(plans, "asked", lambda: report)
+    monkeypatch.setattr(plans, "asked", lambda names: report)
     shown = made()
     shown.state = "stopped"
     shown.read_plans()
@@ -36,10 +37,10 @@ def test_the_menu_lists_each_window_and_each_plan_that_could_not_be_read(monkeyp
 
 def test_a_failed_reading_keeps_the_last_one_and_says_why(monkeypatch):
     shown = made()
-    monkeypatch.setattr(plans, "asked", lambda: ["Now", "Codex", plans.line("5h limit:", 10, time.time() + 60)])
+    monkeypatch.setattr(plans, "asked", lambda names: ["Now", "Codex", plans.line("5h limit:", 10, time.time() + 60)])
     shown.read_plans()
 
-    def failed():
+    def failed(names):
         raise RuntimeError("no network")
     monkeypatch.setattr(plans, "asked", failed)
     shown.read_plans()
@@ -108,3 +109,26 @@ def test_only_a_failed_command_is_shown_in_the_menu(monkeypatch):
     monkeypatch.setattr(tray.daemon, "start", lambda args: print("the gateway exited with code 1") or 1)
     shown.act("start")
     assert shown.alert == "the gateway exited with code 1"
+
+
+def test_only_the_plans_whose_provider_lists_models_are_read_and_shown(monkeypatch):
+    read = []
+    monkeypatch.setattr(tray.daemon, "listed", lambda: {"anthropic": RuntimeError("not logged in"), "openai": ["m"]})
+    monkeypatch.setattr(plans, "asked", lambda names: read.append(names) or
+                        ["Now", "Codex", plans.line("5h limit:", 70, time.time() + 600)])
+    shown = made()
+    shown.find = True
+    shown.read_plans()
+    assert read == [("Codex",)] and shown.shown == {"Codex"}
+    assert [line.split(",")[0] for line in shown.plan_lines()[1:]] == ["Codex 5h"]
+    shown.counts = {"open": 1, "busy": 0}
+    close = next(i for i in shown.menu().items if "idle Claude" in str(i.text))
+    assert not close.visible
+    monkeypatch.setattr(tray.daemon, "listed", lambda: (_ for _ in ()).throw(AssertionError("asked again")))
+    shown.read_plans()
+    assert read[-1] == ("Codex",)  # the providers are asked once, not at every reading
+
+
+def test_with_no_provider_listing_models_both_plans_are_read(monkeypatch):
+    monkeypatch.setattr(tray.daemon, "listed", lambda: {"anthropic": [], "openai": OSError("no login")})
+    assert made().available() == {"Claude", "Codex"}
