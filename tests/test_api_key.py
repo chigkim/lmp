@@ -15,7 +15,7 @@ def config(tmp_path, monkeypatch):
 
 
 def test_missing_config_is_written_with_the_default_key(config):
-    assert gateway.api_key(config) == gateway.DEFAULT_KEY == "lmg-proxy"
+    assert gateway.api_key(config) == gateway.DEFAULT_KEY == "lm-proxy"
     assert config.read_text(encoding="utf-8") == gateway.DEFAULT_CONFIG.read_text(encoding="utf-8")
 
 
@@ -29,7 +29,7 @@ def test_config_key_is_used_instead_of_caller_dotenv(config):
 def test_config_without_key_uses_the_default(config, text):
     config.parent.mkdir()
     config.write_text(text, encoding="utf-8")
-    assert gateway.api_key(config) == "lmg-proxy"
+    assert gateway.api_key(config) == "lm-proxy"
 
 
 def test_environment_key_takes_priority(config, monkeypatch):

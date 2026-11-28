@@ -17,7 +17,7 @@ a tool call ends the HTTP response with a function_call, the handler waits, and 
 function_call_output for that call id hands the output to it and lets Claude carry on. A conversation the gateway has
 no live session for (a restart, a client that edited its history) is replayed to a fresh session as a transcript.
 
-Clients authenticate with `Authorization: Bearer KEY`, KEY being GATEWAY_API_KEY from the environment, else [proxy] api_key in config.toml, else lmg-proxy. A keyless gateway would let a web page in the browser spend both plans; a key other than the default also keeps out other processes on the machine.
+Clients authenticate with `Authorization: Bearer KEY`, KEY being GATEWAY_API_KEY from the environment, else [proxy] api_key in config.toml, else lm-proxy. A keyless gateway would let a web page in the browser spend both plans; a key other than the default also keeps out other processes on the machine.
 
 Credentials: the Codex token is read from auth.json on every request and never refreshed, written, logged or printed.
 Codex rotates its refresh token, so a second refresher could log Codex out; when the token expires, run any `codex`
@@ -52,7 +52,7 @@ from .home import HOME
 from .pi_prompt import adapt_pi_prompt
 
 DEFAULT_CONFIG = pathlib.Path(__file__).with_name("config.toml")  # written to --config when it is missing
-DEFAULT_KEY = "lmg-proxy"   # the API key when neither the environment nor config.toml sets one
+DEFAULT_KEY = "lm-proxy"   # the API key when neither the environment nor config.toml sets one
 SERVER = "c"                 # the SDK names a tool mcp__SERVER__NAME
 PREFIX = f"mcp__{SERVER}__"
 IDLE = 60 * 60               # seconds a Claude session is kept with nobody using it; matches the 1h cache TTL

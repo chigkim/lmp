@@ -78,11 +78,11 @@ Then `codex exec -c model_provider=lmp -m anthropic/claude-haiku-4-5 "..."` runs
 
 ### API key
 
-Every request needs `Authorization: Bearer KEY`, which is what an OpenAI client sends for its API key. The gateway reads `GATEWAY_API_KEY` from the environment first, then `api_key` under `[proxy]` in `~/.lmp/config.toml` (or `--config PATH`), never a file in the folder it runs in. With neither, the key is `lmg-proxy`, which the generated config also sets. The key is compared in constant time and never logged.
+Every request needs `Authorization: Bearer KEY`, which is what an OpenAI client sends for its API key. The gateway reads `GATEWAY_API_KEY` from the environment first, then `api_key` under `[proxy]` in `~/.lmp/config.toml` (or `--config PATH`), never a file in the folder it runs in. With neither, the key is `lm-proxy`, which the generated config also sets. The key is compared in constant time and never logged.
 
 ```toml
 [proxy]
-api_key = "lmg-proxy"
+api_key = "lm-proxy"
 ```
 
 The key stops a web page in your browser from spending your plans: a browser cannot send an `Authorization` header to another site without a CORS preflight, which the gateway never answers. That holds for the default key too. To also keep out other processes on this machine, set a key of your own.
