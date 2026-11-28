@@ -4,6 +4,10 @@
 # The key clients send as Authorization: Bearer KEY. GATEWAY_API_KEY in the environment takes priority.
 # Change it if other people or programs on this machine should not use your plans.
 api_key = "lm-proxy"
+# The address and port to listen on. 127.0.0.1 is this machine alone; 0.0.0.0 is every network interface, so other
+# machines can reach it, and needs an api_key other than the default. --host and --port take priority.
+host = "127.0.0.1"
+port = 8797
 
 [log]
 # One file per conversation; {session} becomes yy-mm-dd hh-mm-ss session-id.

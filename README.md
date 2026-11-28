@@ -26,7 +26,7 @@ uv tool install -e .
 
 ## Tray
 
-`lmp-tray` puts an icon in the Windows notification area or the macOS menu bar. It takes the same `--host`, `--port` and `--config` as `lmp`.
+`lmp-tray` puts an icon in the Windows notification area or the macOS menu bar. It takes the same `--host`, `--port` and `--config` as `lmp`, and reads the same `[proxy] host` and `port`. It reads them when it starts and on Start and Restart, not on its 3-second checks. Restart stops the gateway where it was and starts it at the address `config.toml` has now.
 
 | Icon | Meaning |
 | --- | --- |
@@ -47,16 +47,16 @@ On Windows the tray hands the foreground back to the window that had it when its
 
 ```bash
 uv sync
-uv run lmp start            # in the background, on http://127.0.0.1:8797/v1
+uv run lmp start            # in the background, on http://127.0.0.1:8797/v1 unless config.toml says otherwise
 uv run lmp status
 uv run lmp restart          # after changing ~/.lmp/config.toml
 uv run lmp stop
 uv run lmp run              # or in this console, until Ctrl-C
 ```
 
-Every command takes `--host ADDR` (default 127.0.0.1), `--port N` (default 8797) and `--config PATH` (default `~/.lmp/config.toml`). Installed as a tool, `lmp` runs without `uv run`.
+Every command takes `--host ADDR`, `--port N` and `--config PATH` (default `~/.lmp/config.toml`). The address and port are `host` and `port` under `[proxy]` in `config.toml`, 127.0.0.1 and 8797 when it sets neither; `--host` and `--port` take priority. A host or port of the wrong kind, or a `config.toml` that cannot be read, is refused with exit 2 by every command except `models`. Installed as a tool, `lmp` runs without `uv run`.
 
-What lmp keeps for you is in `~/.lmp`, whatever folder you run it from: `config.toml` (the key and log settings, written with the defaults on the first `lmp` run), `logs/` (conversation logs, relative to `config.toml`), `daemon/` (pid, lock and console log per port), plus `memory/` and `prompts-PORT/` for the Claude sessions.
+What lmp keeps for you is in `~/.lmp`, whatever folder you run it from: `config.toml` (the key, address, port and log settings, written with the defaults on the first `lmp` run), `logs/` (conversation logs, relative to `config.toml`), `daemon/` (pid, lock and console log per port), plus `memory/` and `prompts-PORT/` for the Claude sessions.
 
 The daemon is known by its port. Its pid and console output are in `~/.lmp/daemon/PORT.pid` and `PORT.log`, so `stop` and `status` work from any folder. `start` returns once the port accepts connections, or reports the exit and points at the log. `stop` kills the whole process tree, Claude children included. `status` exits 0 when running and 3 when not.
 
@@ -83,6 +83,8 @@ Every request needs `Authorization: Bearer KEY`, which is what an OpenAI client 
 ```toml
 [proxy]
 api_key = "lm-proxy"
+host = "127.0.0.1"   # 0.0.0.0 for every network interface
+port = 8797
 ```
 
 The key stops a web page in your browser from spending your plans: a browser cannot send an `Authorization` header to another site without a CORS preflight, which the gateway never answers. That holds for the default key too. To also keep out other processes on this machine, set a key of your own.
@@ -122,7 +124,7 @@ Unlike the Pi bridge, the gateway receives no structured prompt metadata, so thi
 
 ### Limits
 
-- It binds to `127.0.0.1` unless `--host` names another address, such as `0.0.0.0` for every interface. Off loopback it refuses to start with the default key, since that key is public; set `GATEWAY_API_KEY` or `[proxy] api_key`. The traffic is plain HTTP, so the key and every prompt cross the network unencrypted. Give `status` the same `--host` that `start` got, since it probes that address. Anything that can reach the port and knows the key, or can read `config.toml`, can use it.
+- It binds to `127.0.0.1` unless `[proxy] host` or `--host` names another address, such as `0.0.0.0` for every interface. Off loopback it refuses to start with the default key, since that key is public; set `GATEWAY_API_KEY` or `[proxy] api_key`. The traffic is plain HTTP, so the key and every prompt cross the network unencrypted. `status` probes the address `config.toml` names, so give it the same `--host` that `start` got if you gave one. Anything that can reach the port and knows the key, or can read `config.toml`, can use it.
 - Anthropic bills requests it identifies as a third-party app to Extra Usage instead of plan limits. An unadapted full agent harness prompt, such as Pi's, can be refused with `Third-party apps now draw from extra usage` unless Extra Usage is on; the recognized Pi scaffold is adapted as described above. The check reads the prompt's content, not the fact that it is another agent's: Pi's prompt is refused for the routing list in its `<docs>` block (extensions, themes, skills, ..., `pi packages`, MCP servers), where no one item fails alone and dropping `custom providers` or `pi packages` from that line alone lets it pass, while its opening line naming Pi passes by itself; Hermes Agent's own 15,000-character prompt, which names Nous Research, passed on Haiku 4.5 and Opus 5.5 in September 2026, as did Codex's. OpenCode's main prompt is refused like Pi's, while its short session-title prompt passes.
 - A conversation with no live Claude session (after a restart, or a client that edited its history) is replayed to a fresh session as a transcript.
 - Claude's thinking is not passed back. The Codex backend drops fields it does not accept, such as `temperature`.

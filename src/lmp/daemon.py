@@ -8,8 +8,9 @@
     lmp models             the models each harness lists, as /v1/models would; the gateway need not be running
 
 A daemon is known by its port: its pid and console output are in ~/.lmp/daemon/PORT.pid and PORT.log, so `stop` and
-`status` work from any folder. It reads ~/.lmp/config.toml unless --config points elsewhere. It listens on 127.0.0.1
-unless --host names another address; `status` probes --host too, so give it the address `start` was given.
+`status` work from any folder. It reads ~/.lmp/config.toml unless --config points elsewhere. It listens on [proxy] host
+and port from config.toml, 127.0.0.1 and 8797 when it sets neither; --host and --port take priority. `status`, `stop`
+and the tray read the same two, so give them any --host or --port that `start` was given.
 """
 import argparse
 import asyncio
@@ -22,6 +23,7 @@ import socket
 import subprocess
 import sys
 import time
+import tomllib
 
 from .home import HOME
 
@@ -115,6 +117,26 @@ def born(pid):
     except OSError:
         return None
     return " ".join(started.split()) or None
+
+
+DEFAULT_HOST, DEFAULT_PORT = "127.0.0.1", 8797
+
+
+def configured(args):
+    """ARGS with the --host and --port the command line left out (None) filled in from config.toml's [proxy] host and
+    port, else the defaults. A config.toml that is missing sets neither; one that cannot be read is a ValueError."""
+    path = pathlib.Path(args.config)
+    try:
+        proxy = tomllib.loads(path.read_text(encoding="utf-8")).get("proxy", {}) if path.exists() else {}
+    except (OSError, tomllib.TOMLDecodeError) as problem:
+        raise ValueError(f"cannot read {path}: {problem}") from None
+    host = proxy.get("host", DEFAULT_HOST) if args.host is None else args.host
+    port = proxy.get("port", DEFAULT_PORT) if args.port is None else args.port
+    if not isinstance(host, str) or not host:
+        raise ValueError(f"[proxy] host in {path} must be an address in quotes, such as \"0.0.0.0\"")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError(f"[proxy] port in {path} must be a whole number from 1 to 65535")
+    return argparse.Namespace(**{**vars(args), "host": host, "port": port})
 
 
 def reachable(host):
@@ -294,12 +316,19 @@ def models(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lmp", description=__doc__.split("\n")[0])
     parser.add_argument("command", nargs="?", default="run", choices=("run", "start", "stop", "restart", "status", "models"))
-    parser.add_argument("--host", default="127.0.0.1",
-                        help="address to listen on, e.g. 0.0.0.0 for every interface (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8797)
+    parser.add_argument("--host", help="address to listen on, e.g. 0.0.0.0 for every interface "
+                                       "(default: [proxy] host in config.toml, else 127.0.0.1)")
+    parser.add_argument("--port", type=int, help="port to listen on (default: [proxy] port in config.toml, else 8797)")
     parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmp/config.toml)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.command == "models":
+        return models(args)
+    try:
+        args = configured(args)
+    except ValueError as problem:
+        print(problem, file=sys.stderr)
+        return 2
     if args.command == "run":
         from .gateway import serve
         return serve(args.host, args.port, args.config)
-    return {"start": start, "stop": stop, "restart": restart, "status": status, "models": models}[args.command](args)
+    return {"start": start, "stop": stop, "restart": restart, "status": status}[args.command](args)

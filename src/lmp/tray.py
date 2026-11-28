@@ -1,10 +1,13 @@
 """lmp-tray: a tray icon on Windows and macOS that starts, stops and watches the background gateway.
 
-    lmp-tray [--host 127.0.0.1] [--port 8797] [--config PATH]
+    lmp-tray [--host ADDR] [--port N] [--config PATH] [--plans-every MINUTES]
 
 The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while a
 start or stop runs, and grey when it is stopped. The menu starts, stops and restarts it as `lmp start`, `lmp stop` and
 `lmp restart` do, and opens its console log and config.toml. Quitting the tray leaves the gateway as it is.
+
+The address and port are config.toml's [proxy] host and port, as for `lmp`, unless --host or --port is given. They are
+read when the tray starts and on Start and Restart; Restart stops the gateway where it was and starts it anew.
 
 The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
 read every 15 minutes unless --plans-every says otherwise, and on Refresh plans. Codex costs nothing to read; Claude
@@ -45,8 +48,10 @@ def image(state):
 
 class Tray:
     def __init__(self, args):
-        self.args = args
-        self.state, self.pid, self.said = None, None, ""  # no state yet, so the first check shows one
+        self.given = args  # --host and --port as given: None for whatever config.toml says
+        self.args, self.said = args, ""
+        self.reconfigure()
+        self.state, self.pid = None, None  # no state yet, so the first check shows one
         self.busy = threading.Lock()
         self.drawing = threading.RLock()  # the two watch loops and a menu command all redraw; pystray takes one at a time
         self.stopping = threading.Event()
@@ -55,6 +60,18 @@ class Tray:
         self.report, self.read_at, self.problem = None, None, ""
         self.reading = threading.Lock()
         self.wake = threading.Event()
+
+    def reconfigure(self):
+        """Take up config.toml's host and port; a config.toml that cannot be read keeps the last and says why."""
+        try:
+            self.args = daemon.configured(self.given)
+            if self.said.startswith(("cannot read ", "[proxy] ")):
+                self.said = ""
+        except ValueError as problem:
+            self.said = str(problem)
+            if self.args.host is None or self.args.port is None:  # nothing read yet: the defaults
+                self.args = argparse.Namespace(**{**vars(self.given), "host": self.given.host or daemon.DEFAULT_HOST,
+                                                  "port": self.given.port or daemon.DEFAULT_PORT})
 
     def read(self):
         """The gateway's state now, from its pid file and its port."""
@@ -146,7 +163,13 @@ class Tray:
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     try:
-                        getattr(daemon, command)(self.args)
+                        if command == "restart":  # stop it where it is, then start it where config.toml says
+                            daemon.stop(self.args)
+                        if command in ("start", "restart"):
+                            self.reconfigure()
+                            daemon.start(self.args)
+                        else:
+                            daemon.stop(self.args)
                     except Exception as problem:
                         print(f"{command} failed: {problem}")
                 self.said = out.getvalue().strip()
@@ -200,8 +223,8 @@ class Tray:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lmp-tray", description=__doc__.split("\n")[0])
-    parser.add_argument("--host", default="127.0.0.1", help="the address `lmp start` is given (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8797)
+    parser.add_argument("--host", help="the address to listen on (default: [proxy] host in config.toml, else 127.0.0.1)")
+    parser.add_argument("--port", type=int, help="the port to listen on (default: [proxy] port in config.toml, else 8797)")
     parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmp/config.toml)")
     parser.add_argument("--plans-every", type=float, default=15, help="minutes between plan readings (default: 15)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
