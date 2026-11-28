@@ -35,9 +35,11 @@ uv tool install -e .
 | amber | A start, stop or restart is running. |
 | grey | It is stopped. |
 
-The menu shows the status and the last thing a command said, and has Start (also the default click action), Stop, Restart, Open log and Open config.toml. Quitting the tray leaves the gateway as it is. The tray checks every 3 seconds, so a gateway started or stopped from the command line shows up there too.
+The menu shows the status and the last thing a command said, and has Start (on Windows also what a left click does; on macOS a click opens the menu), Stop, Restart, Open log and Open config.toml. Quitting the tray leaves the gateway as it is. The tray checks every 3 seconds, so a gateway started or stopped from the command line shows up there too.
 
-On Windows, `lmp-tray` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. On macOS, run `lmp-tray &` from a terminal, or add it to Login Items. The macOS side uses pystray's AppKit backend and has not been tested yet.
+On Windows, `lmp-tray` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. On macOS, run `lmp-tray &` from a terminal, or add it to Login Items. The macOS side uses pystray's AppKit backend, with every change to the icon made on the main thread as AppKit requires; it has not been tested on a Mac yet.
+
+On Windows the tray hands the foreground back to the window that had it when its menu closes, so a screen reader does not land on pystray's hidden window after Escape (the fix from the ftp tray). Programs the tray runs, such as `taskkill`, open no console window.
 
 ## The proxy
 

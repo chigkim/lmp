@@ -10,35 +10,15 @@ import argparse
 import contextlib
 import io
 import os
-import subprocess
 import sys
 import threading
 
 from . import daemon
 from .home import HOME
+from .systray import on_main, opened, prepared
 
 POLL = 3  # seconds between status checks
 COLORS = {"running": (46, 160, 67), "not answering": (200, 50, 50), "busy": (230, 160, 0), "stopped": (128, 128, 128)}
-
-
-def windowless():
-    """On Windows the tray runs as pythonw.exe, with no console, so each console program it runs (taskkill on stop)
-    would open a window of its own. Give every child this process starts no window instead."""
-    if sys.platform != "win32":
-        return
-    original = subprocess.Popen.__init__
-
-    def hidden(self, *args, creationflags=0, **kwargs):
-        original(self, *args, creationflags=creationflags | subprocess.CREATE_NO_WINDOW, **kwargs)
-    subprocess.Popen.__init__ = hidden
-
-
-def opened(path):
-    """Open PATH in the app the system gives its type."""
-    if sys.platform == "win32":
-        os.startfile(path)
-    else:
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
 def image(state):
@@ -53,6 +33,7 @@ class Tray:
         self.args = args
         self.state, self.pid, self.said = None, None, ""  # no state yet, so the first check shows one
         self.busy = threading.Lock()
+        self.drawing = threading.Lock()  # the watch loop and a menu command both redraw; pystray takes one at a time
         self.stopping = threading.Event()
         self.icon = None
 
@@ -65,13 +46,17 @@ class Tray:
             return "stopped", None
         return ("running" if daemon.listening(self.args.host, self.args.port) else "not answering"), pid
 
-    def show(self):
-        state, self.pid = self.read()
-        if state == self.state:
-            return
-        self.state = state
-        self.icon.icon = image(state)
-        self.icon.title = f"lmp: {self.status()}"[:127]  # Windows cuts a tooltip at 127 characters
+    def show(self, force=False):
+        with self.drawing:
+            state, self.pid = self.read()
+            if state == self.state and not force:
+                return
+            self.state = state
+            picture, title = image(state), f"lmp: {self.status()}"[:127]  # Windows cuts a tooltip at 127 characters
+            on_main(lambda: self.draw(picture, title))
+
+    def draw(self, picture, title):
+        self.icon.icon, self.icon.title = picture, title
         self.icon.update_menu()
 
     def status(self):
@@ -86,7 +71,7 @@ class Tray:
             try:
                 self.show()
             except Exception as problem:  # a failed check must not end the loop that shows the next one
-                self.icon.title = f"lmp: could not check: {problem}"[:127]
+                self.said = f"could not check: {problem}"
             self.stopping.wait(POLL)
 
     def act(self, command):
@@ -105,8 +90,7 @@ class Tray:
                 self.said = out.getvalue().strip()
             finally:
                 self.busy.release()
-            self.show()
-            self.icon.update_menu()
+            self.show(force=True)  # the state may be the same, but what the command said is new
             if self.said and self.icon.HAS_NOTIFICATION:
                 self.icon.notify(self.said[:255], f"lmp {command}")
         threading.Thread(target=run, daemon=True).start()
@@ -149,6 +133,6 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8797)
     parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmg/config.toml)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    windowless()
+    prepared()
     Tray(args).run()
     return 0
