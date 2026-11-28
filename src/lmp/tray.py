@@ -122,7 +122,8 @@ class Tray:
 
     def tooltip(self):
         windows = [f"{label} {window.left}%" for label, window in plans.labelled(self.report)] if self.report else []
-        text = f"lmp: {self.status()}" + ("\n" + ", ".join(windows) if windows else "")
+        # No "lmp: " prefix: Windows 11 already puts the app name before the tooltip in the icon's accessible name
+        text = self.status() + ("\n" + ", ".join(windows) if windows else "")
         return text if len(text) <= TIP else text[:TIP - 3] + "..."
 
     def draw(self, picture, title):

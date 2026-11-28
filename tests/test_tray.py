@@ -32,7 +32,7 @@ def test_the_menu_lists_each_window_and_each_plan_that_could_not_be_read(monkeyp
     assert head == "Refreshed Plans just now"
     assert codex.startswith("Codex 5h, 30%, in 2h") and ", at " in codex
     assert claude == "Claude: could not ask: no answer"
-    assert shown.icon.title == "lmp: stopped (port 1)\nCodex 5h 30%"
+    assert shown.icon.title == "stopped (port 1)\nCodex 5h 30%"
 
 
 def test_a_failed_reading_keeps_the_last_one_and_says_why(monkeypatch):
