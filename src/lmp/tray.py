@@ -15,7 +15,8 @@ closes them all. The Codex side keeps no process to close. A command's output is
 when the command failed.
 
 The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
-read every 15 minutes unless --plans-every says otherwise, and on a click of the `Refreshed Plans 5m ago` line. Which
+read when the tray starts, on Start and Restart, every 15 minutes unless --plans-every says otherwise, and on a click
+of the `Refreshed Plans 5m ago` line. Which
 providers list models is asked when the tray starts and on Start and Restart; a provider that lists none gets no plan
 lines, and with no Claude no session item either. If neither lists any, both are shown, saying why they cannot be read. Codex costs nothing to read; Claude
 costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
