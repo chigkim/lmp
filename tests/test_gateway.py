@@ -1,6 +1,7 @@
 """The gateway's translation and session routing, with fake sessions and fake events: no provider is asked."""
 import asyncio
 import os
+import threading
 import urllib.error
 import urllib.request
 
@@ -670,3 +671,20 @@ def test_proxy_models_prints_each_harness_model_and_exits_1_when_one_cannot_answ
     assert seen.out == "anthropic/sonnet\n" and "openai: Refused: no login" in seen.err
     monkeypatch.setattr(gateway, "LISTERS", {"openai": openai})
     assert daemon.models(None) == 3
+
+
+def test_a_start_and_a_stop_on_one_port_wait_for_each_other(tmp_path, monkeypatch):
+    monkeypatch.setattr(daemon, "STATE", tmp_path)
+    order = []
+
+    def held(name):
+        with daemon.serialized(8000):
+            order.append(f"{name} in")
+            threading.Event().wait(0.2)
+            order.append(f"{name} out")
+    threads = [threading.Thread(target=held, args=(n,)) for n in "ab"]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert [o.split()[1] for o in order] == ["in", "out", "in", "out"]
