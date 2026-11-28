@@ -1,9 +1,9 @@
-"""What each plan's windows have left: Claude, Codex and agy, read for the tray as `lma usage` reads them.
+"""What each plan's windows have left: Claude, Codex and agy, read for the tray.
 
 Codex and agy are read without running a model: `codex app-server` answers `account/rateLimits/read`, and `agy models`
 logs its quota. Claude is read from the endpoint its own `/usage` reads, with the CLI's login token held in memory for
 the one request and never printed or stored; a tiny Haiku call is the fallback when that request fails. The three run
-at once. This is lma's reader without its ledger, kept here so the tray needs no lma; a change to one belongs in both.
+at once.
 """
 import http.client
 import json
@@ -67,7 +67,7 @@ def span(seconds):
     return "".join(parts[:2]) or "0m"
 
 
-# What each window is called in the tray, as `lma usage` names it.
+# What each window is called in the tray.
 LABELS = {"claude_5h": "Claude 5h", "claude_week": "Claude week",
           "claude_week_fable": "Claude Fable week", "codex_5h": "Codex 5h",
           "codex_week": "Codex week", "agy_5h": "agy Gemini 5h", "agy_week": "agy Gemini week",

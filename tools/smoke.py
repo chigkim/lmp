@@ -5,7 +5,7 @@
 
     uv run tools/smoke.py MODEL [IMAGE]
 
-The key is GATEWAY_API_KEY from the environment, else [proxy] api_key in ~/.lmg/config.toml, else lmg-proxy, as the
+The key is GATEWAY_API_KEY from the environment, else [proxy] api_key in ~/.lmp/config.toml, else lmg-proxy, as the
 gateway reads it.
 """
 import base64
@@ -19,7 +19,7 @@ from openai import OpenAI
 
 MODEL = sys.argv[1]
 IMAGE = sys.argv[2] if len(sys.argv) > 2 else None
-CONFIG = pathlib.Path.home() / ".lmg" / "config.toml"
+CONFIG = pathlib.Path.home() / ".lmp" / "config.toml"
 SETTINGS = tomllib.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
 KEY = os.environ.get("GATEWAY_API_KEY") or SETTINGS.get("proxy", {}).get("api_key") or "lmg-proxy"
 api = OpenAI(base_url="http://127.0.0.1:8797/v1", api_key=KEY)

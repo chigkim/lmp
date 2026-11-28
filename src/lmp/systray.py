@@ -1,5 +1,5 @@
 """What a pystray tray needs on top of pystray: no console windows for its children, focus handed back after its menu
-on Windows, and opening a file in its own app. The same file is in lmp and lma."""
+on Windows, and opening a file in its own app."""
 import os
 import subprocess
 import sys

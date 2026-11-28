@@ -6,10 +6,9 @@ The icon is green while the gateway answers, red when its process lives but its 
 start or stop runs, and grey when it is stopped. The menu starts, stops and restarts it as `lmp start`, `lmp stop` and
 `lmp restart` do, and opens its console log and config.toml. Quitting the tray leaves the gateway as it is.
 
-The menu also lists what each plan's windows have left, as `lma usage` reads them: percent left, the spare against an
-even pace, and when each resets. They are read every 15 minutes unless --plans-every says otherwise, and on Refresh
-plans. Codex and agy cost nothing to read; Claude costs nothing while its usage endpoint answers, and a one-word Haiku
-call when it does not.
+The menu also lists what each plan's windows have left: percent left, and when each resets. They are read every 15
+minutes unless --plans-every says otherwise, and on Refresh plans. Codex and agy cost nothing to read; Claude costs
+nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
 """
 import argparse
 import contextlib
@@ -28,6 +27,13 @@ POLL = 3  # seconds between status checks
 TIP = 127  # Windows cuts a tooltip at 127 characters
 PLAN_LINES = 16  # pystray menus are fixed in length, so the plan lines are this many slots, the unused ones hidden
 COLORS = {"running": (46, 160, 67), "not answering": (200, 50, 50), "busy": (230, 160, 0), "stopped": (128, 128, 128)}
+
+
+def window_line(label, window):
+    """`Claude 5h, 95%, in 4h40m, at 9:10 PM`: percent left and the reset, its time rounded to the minute, since a
+    reset logged at 9:09:59.9 is the one at 9:10."""
+    resets = round(window.resets / 60) * 60
+    return f"{label}, {window.left}%, in {plans.span(resets - time.time())}, at {plans.when(resets)}"
 
 
 def image(state):
@@ -107,9 +113,8 @@ class Tray:
             head += f"; the last reading failed: {self.problem}"
         if not self.report:
             return [head]
-        windows = [f"{label}: {window.left}% left, {window.spare:+}% spare, resets in "
-                   f"{plans.span(window.resets - time.time())}" for label, window in plans.labelled(self.report)]
-        return [head] + windows + plans.unread(self.report)
+        return [head] + [window_line(label, window) for label, window in plans.labelled(self.report)] + \
+            plans.unread(self.report)
 
     def read_plans(self):
         """Read every plan now, unless a reading is already going; the last reading is kept if this one fails."""
@@ -197,7 +202,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="lmp-tray", description=__doc__.split("\n")[0])
     parser.add_argument("--host", default="127.0.0.1", help="the address `lmp start` is given (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8797)
-    parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmg/config.toml)")
+    parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmp/config.toml)")
     parser.add_argument("--plans-every", type=float, default=15, help="minutes between plan readings (default: 15)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     args.plans_every = max(args.plans_every, 1)

@@ -2,7 +2,7 @@
 
 lmp, a language model proxy, is a small LLM gateway on loopback. It speaks OpenAI's Responses and Chat Completions APIs, and answers them from a Claude or ChatGPT subscription instead of an API key.
 
-It was split out of [lmg](https://github.com/chigkim/lmg), whose job and usage commands are now `lma`. It still keeps its settings and state in `~/.lmg`, so the key, logs, Claude memory and a gateway that `lmg proxy start` started carry over.
+It was split out of [lmg](https://github.com/chigkim/lmg). It keeps its settings and state in `~/.lmp`, where lmg used `~/.lmg`. To keep the key, logs and Claude memory, stop the gateway and move `config.toml`, `daemon/`, `logs/`, `memory/` and `prompts-PORT/` from `~/.lmg` to `~/.lmp`.
 
 | Command | What it does |
 | --- | --- |
@@ -37,7 +37,7 @@ uv tool install -e .
 
 The menu shows the status and the last thing a command said, and has Start (on Windows also what a left click does; on macOS a click opens the menu), Stop, Restart, Open log and Open config.toml. Quitting the tray leaves the gateway as it is. The tray checks every 3 seconds, so a gateway started or stopped from the command line shows up there too.
 
-The menu also lists every window of the Claude, Codex and agy plans, one line each, as `lma usage` reads them: percent left, the spare against an even pace (+ ahead, - behind) and when it resets, such as `Codex week: 96% left, +41% spare, resets in 3d20h`. A plan that could not be read gets a line saying why. The tooltip shows the percent left of each window, cut at Windows' 127 characters. The plans are read when the tray starts, every 15 minutes after that (`--plans-every MINUTES`, at least 1), and on Refresh plans. If a reading fails, the last one stays and the menu says the newest one failed. Codex and agy cost nothing to read. Claude costs nothing while its usage endpoint answers, and falls back to a one-word Haiku call when it does not. The reader is a copy of lma's, without its ledger, so lmp does not need lma installed; a change to one belongs in both. The tray keeps no record of its readings.
+The menu also lists every window of the Claude, Codex and agy plans, one line each: percent left and when it resets, such as `Codex week, 96%, in 3d20h, at 12:46 PM on 02 Dec`. A plan that could not be read gets a line saying why. The tooltip shows the percent left of each window, cut at Windows' 127 characters. The plans are read when the tray starts, every 15 minutes after that (`--plans-every MINUTES`, at least 1), and on Refresh plans. If a reading fails, the last one stays and the menu says the newest one failed. Codex and agy cost nothing to read. Claude costs nothing while its usage endpoint answers, and falls back to a one-word Haiku call when it does not. The tray keeps no record of its readings.
 
 On Windows, `lmp-tray` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. On macOS, run `lmp-tray &` from a terminal, or add it to Login Items. The macOS side uses pystray's AppKit backend, with every change to the icon made on the main thread as AppKit requires; it has not been tested on a Mac yet.
 
@@ -49,16 +49,16 @@ On Windows the tray hands the foreground back to the window that had it when its
 uv sync
 uv run lmp start            # in the background, on http://127.0.0.1:8797/v1
 uv run lmp status
-uv run lmp restart          # after changing ~/.lmg/config.toml
+uv run lmp restart          # after changing ~/.lmp/config.toml
 uv run lmp stop
 uv run lmp run              # or in this console, until Ctrl-C
 ```
 
-Every command takes `--host ADDR` (default 127.0.0.1), `--port N` (default 8797) and `--config PATH` (default `~/.lmg/config.toml`). Installed as a tool, `lmp` runs without `uv run`.
+Every command takes `--host ADDR` (default 127.0.0.1), `--port N` (default 8797) and `--config PATH` (default `~/.lmp/config.toml`). Installed as a tool, `lmp` runs without `uv run`.
 
-What lmp keeps for you is in `~/.lmg`, whatever folder you run it from: `config.toml` (the key and log settings, written with the defaults on the first `lmp` run), `logs/` (conversation logs, relative to `config.toml`), `daemon/` (pid, lock and console log per port), plus `memory/` and `prompts-PORT/` for the Claude sessions.
+What lmp keeps for you is in `~/.lmp`, whatever folder you run it from: `config.toml` (the key and log settings, written with the defaults on the first `lmp` run), `logs/` (conversation logs, relative to `config.toml`), `daemon/` (pid, lock and console log per port), plus `memory/` and `prompts-PORT/` for the Claude sessions.
 
-The daemon is known by its port. Its pid and console output are in `~/.lmg/daemon/PORT.pid` and `PORT.log`, so `stop` and `status` work from any folder. `start` returns once the port accepts connections, or reports the exit and points at the log. `stop` kills the whole process tree, Claude children included. `status` exits 0 when running and 3 when not.
+The daemon is known by its port. Its pid and console output are in `~/.lmp/daemon/PORT.pid` and `PORT.log`, so `stop` and `status` work from any folder. `start` returns once the port accepts connections, or reports the exit and points at the log. `stop` kills the whole process tree, Claude children included. `status` exits 0 when running and 3 when not.
 
 Point any OpenAI-compatible client at `http://127.0.0.1:8797/v1`, with `GATEWAY_API_KEY` as its API key. It serves `/v1/responses`, `/v1/chat/completions` and `/v1/models`.
 
@@ -78,7 +78,7 @@ Then `codex exec -c model_provider=lmp -m anthropic/claude-haiku-4-5 "..."` runs
 
 ### API key
 
-Every request needs `Authorization: Bearer KEY`, which is what an OpenAI client sends for its API key. The gateway reads `GATEWAY_API_KEY` from the environment first, then `api_key` under `[proxy]` in `~/.lmg/config.toml` (or `--config PATH`), never a file in the folder it runs in. With neither, the key is `lmg-proxy`, which the generated config also sets. The key is compared in constant time and never logged.
+Every request needs `Authorization: Bearer KEY`, which is what an OpenAI client sends for its API key. The gateway reads `GATEWAY_API_KEY` from the environment first, then `api_key` under `[proxy]` in `~/.lmp/config.toml` (or `--config PATH`), never a file in the folder it runs in. With neither, the key is `lmg-proxy`, which the generated config also sets. The key is compared in constant time and never logged.
 
 ```toml
 [proxy]
@@ -110,8 +110,8 @@ Both APIs accept images, as data URLs or remote URLs. The Claude side fetches a 
 
 - The Codex token is read from `auth.json` on every request and never refreshed, written, logged or printed. When it expires, run any `codex` command and retry.
 - Claude's login is never touched: the SDK's `claude` child uses its own. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are dropped from the environment at startup, so the Claude side is the subscription or nothing.
-- `claude` runs in `~/.lmg` and keeps its auto memory in `~/.lmg/memory`, set with `--settings {"autoMemoryDirectory": ...}`, so every proxy session shares one memory whatever project the client is in.
-- The client's system prompt reaches `claude` as a file, `system-ID.md` in `~/.lmg/prompts-PORT`, under the folder `claude` runs in: one a session, so two at once never share one, deleted when the session ends, and swept when the gateway on that port next starts, since `stop` kills it before it can clean up. On the command line, a prompt over 32,767 characters, such as OpenCode's, could not start the child on Windows. Recognized Pi prompts use that file as an append to Claude Code's preset rather than as a full replacement; other prompts keep the original file mode.
+- `claude` runs in `~/.lmp` and keeps its auto memory in `~/.lmp/memory`, set with `--settings {"autoMemoryDirectory": ...}`, so every proxy session shares one memory whatever project the client is in.
+- The client's system prompt reaches `claude` as a file, `system-ID.md` in `~/.lmp/prompts-PORT`, under the folder `claude` runs in: one a session, so two at once never share one, deleted when the session ends, and swept when the gateway on that port next starts, since `stop` kills it before it can clean up. On the command line, a prompt over 32,767 characters, such as OpenCode's, could not start the child on Windows. Recognized Pi prompts use that file as an append to Claude Code's preset rather than as a full replacement; other prompts keep the original file mode.
 - On Windows the SDK will not run npm's `claude.cmd` shim, so the gateway uses the `claude.exe` inside the npm package. `CLAUDE_CLI` overrides the path.
 
 ### Pi prompts
@@ -129,7 +129,7 @@ Unlike the Pi bridge, the gateway receives no structured prompt metadata, so thi
 
 ### Request log
 
-`~/.lmg/config.toml` (or `--config PATH`) sets it up. When the file is missing, the proxy writes it from `src/lmp/config.toml`, which logs nothing (`level = "off"`). To log, edit it, for example:
+`~/.lmp/config.toml` (or `--config PATH`) sets it up. When the file is missing, the proxy writes it from `src/lmp/config.toml`, which logs nothing (`level = "off"`). To log, edit it, for example:
 
 ```toml
 [log]

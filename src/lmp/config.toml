@@ -1,4 +1,4 @@
-# lmp settings. lmp writes this file to ~/.lmg/config.toml, or wherever --config points, when none is there yet.
+# lmp settings. lmp writes this file to ~/.lmp/config.toml, or wherever --config points, when none is there yet.
 
 [proxy]
 # The key clients send as Authorization: Bearer KEY. GATEWAY_API_KEY in the environment takes priority.

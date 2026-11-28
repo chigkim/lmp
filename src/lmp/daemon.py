@@ -7,8 +7,8 @@
     lmp status             whether it is running, its pid and its log
     lmp models             the models each harness lists, as /v1/models would; the gateway need not be running
 
-A daemon is known by its port: its pid and console output are in ~/.lmg/daemon/PORT.pid and PORT.log, so `stop` and
-`status` work from any folder. It reads ~/.lmg/config.toml unless --config points elsewhere. It listens on 127.0.0.1
+A daemon is known by its port: its pid and console output are in ~/.lmp/daemon/PORT.pid and PORT.log, so `stop` and
+`status` work from any folder. It reads ~/.lmp/config.toml unless --config points elsewhere. It listens on 127.0.0.1
 unless --host names another address; `status` probes --host too, so give it the address `start` was given.
 """
 import argparse
@@ -297,7 +297,7 @@ def main(argv=None):
     parser.add_argument("--host", default="127.0.0.1",
                         help="address to listen on, e.g. 0.0.0.0 for every interface (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8797)
-    parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmg/config.toml)")
+    parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmp/config.toml)")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.command == "run":
         from .gateway import serve
