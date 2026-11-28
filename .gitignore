@@ -1,0 +1,25 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Request traces: every prompt and image a client sent
+*.jsonl
+
+# Secrets
+.env
+
+# Daemon pid files and console logs
+logs/
+
+# Your own readings, records and settings, written beside the scripts: not the tool's to share.
+/src/llm_gateway/usage-ledger.csv
+/src/llm_gateway/token-ledger.csv
+
+.pytest_cache/

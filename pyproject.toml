@@ -1,0 +1,28 @@
+[project]
+name = "lmp"
+version = "0.1.0"
+description = "lmp, a language model proxy: OpenAI's Responses and Chat Completions APIs answered from a Claude or ChatGPT subscription."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "aiohttp>=3.9",
+    "claude-agent-sdk>=0.2.161",
+    "pillow>=11",
+    "pystray>=0.19.5",
+]
+
+[project.scripts]
+lmp = "lmp:main"
+
+[project.gui-scripts]
+lmp-tray = "lmp.tray:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
