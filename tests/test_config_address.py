@@ -49,7 +49,7 @@ def test_the_tray_starts_and_stops_the_gateway_on_its_configured_port(tmp_path, 
     watched.icon = type("Icon", (), {"HAS_NOTIFICATION": False, "update_menu": lambda self: None,
                                      "stop": lambda self: calls.append(("close tray", None))})()
     monkeypatch.setattr(watched, "watch_plans", lambda: None)
-    quit_item = next(item for item in watched.menu().items if item.text == "Quit tray and stop gateway")
+    quit_item = next(item for item in watched.menu().items if item.text == "Quit")
     assert not quit_item.enabled  # startup has not run yet
 
     def first_poll(timeout):

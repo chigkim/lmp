@@ -34,7 +34,7 @@ Point any OpenAI-compatible client at `http://127.0.0.1:8797/v1`, with `lm-proxy
 
 ## Tray
 
-The icon appears in the Windows notification area or the macOS menu bar. Its menu shows plan usage and reports startup and provider errors. Choose `Quit tray and stop gateway` to stop the gateway and all of its Claude sessions, including active ones.
+The icon appears in the Windows notification area or the macOS menu bar. Its menu shows plan usage and reports startup and provider errors. Choose `Quit` to stop the gateway and all of its Claude sessions, including active ones.
 
 On Windows, `lmp` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. If upgrading from a version that used `lmp-tray`, update existing shortcuts to point to `lmp`.
 

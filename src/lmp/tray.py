@@ -339,7 +339,7 @@ class Tray:
             item("Open config.toml", lambda: opened(self.args.config),
                  enabled=lambda _: os.path.exists(self.args.config)),
             separator,
-            item("Quit tray and stop gateway", lambda: self.act("quit"), enabled=idle),
+            item("Quit", lambda: self.act("quit"), enabled=idle),
         )
 
     def run(self):
