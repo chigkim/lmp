@@ -31,7 +31,6 @@ uv tool install git+https://github.com/chigkim/lmp
 | `lmp [run]` | Serve in this console until Ctrl-C. |
 | `lmp start` | Serve in the background; returns once it is listening. |
 | `lmp stop` | Stop the background gateway and everything it started. |
-| `lmp restart` | Stop, then start. |
 | `lmp status` | Exit 0 when running, 3 when not. |
 | `lmp models` | The models each harness lists, as `/v1/models` would; the gateway need not be running. |
 | `lmp-tray` | A tray icon that starts, stops and watches the gateway, and shows what each plan has left. |

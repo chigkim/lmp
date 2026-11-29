@@ -35,7 +35,7 @@ def test_a_host_or_port_that_is_not_one_is_refused_by_every_command(tmp_path, ca
     assert str(config) in capsys.readouterr().err
 
 
-def test_the_tray_reads_config_toml_on_start_and_restart_alone(tmp_path, monkeypatch):
+def test_the_tray_reads_config_toml_on_start_alone(tmp_path, monkeypatch):
     config = tmp_path / "config.toml"
     config.write_text("[proxy]\nport = 9000\n", encoding="utf-8")
     running, calls = set(), []
@@ -54,7 +54,8 @@ def test_the_tray_reads_config_toml_on_start_and_restart_alone(tmp_path, monkeyp
     watched.act("stop")
     watched.act("start")
     config.write_text("[proxy]\nport = 9003\n", encoding="utf-8")
-    watched.act("restart")
+    watched.act("stop")
+    watched.act("start")
     assert calls == [("start", 9001), ("stop", 9001), ("start", 9002), ("stop", 9002), ("start", 9003)]
     assert watched.read() == ("running", 123)
 

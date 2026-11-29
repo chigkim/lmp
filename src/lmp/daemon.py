@@ -3,7 +3,6 @@
     lmp [run]              serve in this console until Ctrl-C
     lmp start              serve in the background; returns once it is listening
     lmp stop               stop the background gateway and everything it started
-    lmp restart            stop, then start
     lmp status             whether it is running, its pid and its log
     lmp models             the models each harness lists, as /v1/models would; the gateway need not be running
 
@@ -309,11 +308,6 @@ def stopped(args):
     return 0
 
 
-def restart(args):
-    stop(args)
-    return start(args)
-
-
 def status(args):
     pid = running(args.port)
     if pid:
@@ -354,7 +348,7 @@ def models(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="lmp", description=__doc__.split("\n")[0])
-    parser.add_argument("command", nargs="?", default="run", choices=("run", "start", "stop", "restart", "status", "models"))
+    parser.add_argument("command", nargs="?", default="run", choices=("run", "start", "stop", "status", "models"))
     parser.add_argument("--host", help="address to listen on, e.g. 0.0.0.0 for every interface "
                                        "(default: [proxy] host in config.toml, else 127.0.0.1)")
     parser.add_argument("--port", type=int, help="port to listen on (default: [proxy] port in config.toml, else 8797)")
@@ -370,4 +364,4 @@ def main(argv=None):
     if args.command == "run":
         from .gateway import serve
         return serve(args.host, args.port, args.config)
-    return {"start": start, "stop": stop, "restart": restart, "status": status}[args.command](args)
+    return {"start": start, "stop": stop, "status": status}[args.command](args)

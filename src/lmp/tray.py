@@ -3,25 +3,25 @@
     lmp-tray [--host ADDR] [--port N] [--config PATH] [--plans-every MINUTES]
 
 The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while a
-start or stop runs, and grey when it is stopped. The menu starts, stops and restarts it as `lmp start`, `lmp stop` and
-`lmp restart` do, and opens its console log and config.toml. Its `Host: URL` line copies the gateway's URL when
+start or stop runs, and grey when it is stopped. The menu's one Start/Stop item starts it as `lmp start` does when it is
+stopped and stops it as `lmp stop` does when it runs, and the menu opens its console log and config.toml. Its `Host: URL` line copies the gateway's URL when
 clicked. Quitting the tray leaves the gateway as it is.
 
 Installed with `uv tool install`, the menu also has Update lmp: it stops the gateway, quits, and leaves lmp.update to
 run `uv tool upgrade lmp`, start the gateway again if it was running, and start the tray, which says how it went.
 
 The address and port are config.toml's [proxy] host and port, as for `lmp`, unless --host or --port is given. They are
-read when the tray starts and on Start and Restart; Restart stops the gateway where it was and starts it anew.
+read when the tray starts and on Start.
 
 While the gateway runs, the menu offers to close its idle Claude sessions, each a `claude` process; busy ones, mid-reply
-or waiting on tools their client runs, are left alone. Closing one only costs its next request a fresh start; Restart
+or waiting on tools their client runs, are left alone. Closing one only costs its next request a fresh start; Stop
 closes them all. The Codex side keeps no process to close. A command's output is a notification; the menu shows it only
 when the command failed.
 
 The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
-read when the tray starts, on Start and Restart, every 15 minutes unless --plans-every says otherwise, and on a click
+read when the tray starts, on Start, every 15 minutes unless --plans-every says otherwise, and on a click
 of the `Refreshed Plans 5m ago` line. Which
-providers list models is asked when the tray starts and on Start and Restart; a provider that lists none gets no plan
+providers list models is asked when the tray starts and on Start; a provider that lists none gets no plan
 lines, and with no Claude no session item either. If neither lists any, both are shown, saying why they cannot be read. Codex costs nothing to read; Claude
 costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
 """
@@ -215,7 +215,7 @@ class Tray:
             self.wake.clear()
 
     def act(self, command):
-        """Run `lmp start`, `stop` or `restart` off the menu's thread, and say what it printed."""
+        """Run `lmp start` or `stop`, or close idle sessions, off the menu's thread, and say what it printed."""
         def run():
             if not self.busy.acquire(blocking=False):
                 return
@@ -230,9 +230,7 @@ class Tray:
                             print(f"closed {closed} idle Claude session{'s' * (closed != 1)}")
                         elif command == "stop":
                             failed = bool(daemon.stop(self.args))
-                        else:  # start, or restart: stop it where it is, then start it where config.toml says
-                            if command == "restart":
-                                daemon.stop(self.args)
+                        else:  # start, where config.toml says
                             self.reconfigure()
                             failed = bool(daemon.start(self.args))
                             self.find = True  # which providers a fresh gateway serves, and so which plans to show
@@ -309,9 +307,9 @@ class Tray:
             *(plan(n) for n in range(PLAN_LINES)),
             separator,
             item(lambda _: f"Host: {self.url()}", lambda: self.copy_url()),
-            item("Start", lambda: self.act("start"), enabled=lambda _: self.state == "stopped", default=True),
-            item("Stop", lambda: self.act("stop"), enabled=lambda _: up(_) and idle(_)),
-            item("Restart", lambda: self.act("restart"), enabled=lambda _: up(_) and idle(_)),
+            # One item: Stop while the gateway runs, Start while it is stopped, disabled while a command runs
+            item(lambda _: "Stop" if up(_) else "Start", lambda: self.act("stop" if up(None) else "start"),
+                 enabled=lambda _: up(_) or self.state == "stopped", default=True),
             item("Update lmp", lambda: self.update(), enabled=idle, visible=lambda _: update.installed()),
             separator,
             item(lambda _: f"Close {self.idle_sessions()} idle Claude session{'s' * (self.idle_sessions() != 1)}",
