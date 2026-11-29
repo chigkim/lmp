@@ -11,7 +11,7 @@ npm i -g @anthropic-ai/claude-code
 npm i -g @openai/codex
 ```
 
-If npm is not available, install Node.js, which includes it:
+If npm is not available, install Node.js:
 
 ```bash
 winget install OpenJS.NodeJS  # on Windows
@@ -31,6 +31,13 @@ Then install lmp with uv, which lmp also uses to update itself.
 
 ```bash
 uv tool install git+https://github.com/chigkim/lmp
+```
+
+If uv is not available, install it with:
+
+```bash
+winget install astral-sh.uv  # on Windows
+brew install uv              # on macOS
 ```
 
 When lmp is installed from Git with `uv tool install`, it checks GitHub for a different commit at startup. If it finds one, it asks whether to update now or later.
