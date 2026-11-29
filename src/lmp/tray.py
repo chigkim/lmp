@@ -148,7 +148,7 @@ class Tray:
                 "busy": "working...", "stopped": "stopped"}.get(self.state, "checking...")
 
     def watch(self, icon):
-        icon.visible = True
+        on_main(lambda: setattr(icon, "visible", True))
         if self.said and icon.HAS_NOTIFICATION:  # how the update that started this tray went
             icon.notify(self.said[:255], "lmp update")
         self.act("start")

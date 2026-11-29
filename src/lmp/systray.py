@@ -73,7 +73,17 @@ def accessible():
 
 
 def stable_label():
-    """Register a fixed Windows tray label separately from the changing tooltip."""
+    """Keep the app name in the tray's accessible label as the status changes."""
+    if sys.platform == "darwin":
+        from pystray._darwin import Icon
+
+        def update_title(self):
+            # AppKit exposes the tooltip as AXHelp. Put the summary only in the accessible label so it isn't repeated.
+            label = "LMP" if not self.title or self.title == self.name else f"LMP, {self.title}"
+            self._status_item.button().setAccessibilityLabel_(label)
+
+        Icon._update_title = update_title
+        return
     if sys.platform != "win32":
         return
     from pystray._win32 import Icon
@@ -102,7 +112,7 @@ def on_main(job):
 
 
 def prepared():
-    """Apply the Windows tray workarounds before the icon is made."""
+    """Apply platform-specific tray workarounds before the icon is made."""
     windowless()
     accessible()
     stable_label()
