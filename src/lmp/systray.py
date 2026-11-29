@@ -118,6 +118,33 @@ def prepared():
     stable_label()
 
 
+def confirm_update():
+    """Ask whether to update now. On macOS this must run on the main thread."""
+    title = "LMP update available"
+    detail = "Update now? The gateway will restart."
+    if sys.platform == "darwin":
+        from AppKit import (NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicyAccessory,
+                            NSApplicationActivationPolicyProhibited)
+
+        app = NSApplication.sharedApplication()
+        if app.activationPolicy() == NSApplicationActivationPolicyProhibited:
+            # An unbundled Python tray can start with a policy that prevents it from showing a dialog.
+            app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
+        alert = NSAlert.alloc().init()
+        alert.setMessageText_(title)
+        alert.setInformativeText_(detail)
+        alert.addButtonWithTitle_("Update")
+        alert.addButtonWithTitle_("Later").setKeyEquivalent_("\x1b")
+        app.activateIgnoringOtherApps_(True)
+        return alert.runModal() == NSAlertFirstButtonReturn
+    if sys.platform == "win32":
+        import ctypes
+
+        # MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND; IDYES is 6.
+        return ctypes.windll.user32.MessageBoxW(None, detail, title, 0x00010324) == 6
+    return False
+
+
 def copied(text):
     """Put TEXT, which is ASCII, on the clipboard with the system's own copy command."""
     if sys.platform == "win32":

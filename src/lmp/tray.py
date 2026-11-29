@@ -6,7 +6,7 @@ The tray starts the gateway when it opens, or uses the existing gateway if it is
 
 The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while it starts or stops, and grey when it is stopped. The menu opens the console log and config.toml, and its `Host: URL` line copies the gateway's URL.
 
-Installed with `uv tool install`, the menu also has Update lmp: it stops the gateway, quits, and leaves lmp.update to run `uv tool upgrade lmp` and relaunch the tray, which starts the gateway and says how the update went.
+At startup, a Git installation made with `uv tool install` checks the remote branch and offers an update if its commit differs. Accepting stops the gateway and quits the tray, then lmp.update runs `uv tool upgrade lmp` and relaunches the tray, which starts the gateway and says how the update went.
 
 The tray reads the host and port from config.toml's [proxy] section on startup, as `lmp` does, unless --host or --port is given.
 
@@ -28,7 +28,7 @@ from datetime import datetime
 
 from . import daemon, plans, update
 from .home import HOME
-from .systray import copied, on_main, opened, prepared
+from .systray import confirm_update, copied, on_main, opened, prepared
 
 POLL = 3  # seconds between status checks
 TIP = 127  # Windows cuts a tooltip at 127 characters
@@ -62,7 +62,7 @@ class Tray:
         self.head = None  # the plans' first line as last drawn
         self.counts = None  # the gateway's Claude sessions, {"open": n, "busy": n}, or why they could not be counted
         self.busy = threading.Lock()
-        self.drawing = threading.RLock()  # the two watch loops and a menu command all redraw; pystray takes one at a time
+        self.drawing = threading.RLock()  # the watch loops and menu commands can all redraw
         self.stopping = threading.Event()
         self.icon = None
         self.every = args.plans_every * 60
@@ -223,6 +223,17 @@ class Tray:
             self.wake.wait(self.every)
             self.wake.clear()
 
+    def check_update(self):
+        # An updater relaunch should report the result, not immediately ask to update again.
+        if getattr(self.given, "updated", None) or self.stopping.is_set():
+            return
+        source = update.git_source()
+        if source and update.available(source):
+            def prompt():
+                if not self.stopping.is_set() and confirm_update() and not self.stopping.is_set():
+                    self.update()
+            on_main(prompt)
+
     def act(self, command):
         """Start the gateway, stop it and quit, or close idle sessions, off the menu's thread."""
         def run():
@@ -260,6 +271,8 @@ class Tray:
             self.show(force=True)  # the state may be the same, but what the command said is new
             if self.said and self.icon.HAS_NOTIFICATION and (failed or command != "start"):
                 self.icon.notify(self.said[:255], f"lmp {command}")
+            if command == "start":
+                self.check_update()
         threading.Thread(target=run, daemon=True).start()
 
     def update(self):
@@ -326,8 +339,6 @@ class Tray:
             *(provider_error(name) for name in PLANS.values()),
             separator,
             *(plan(n) for n in range(PLAN_LINES)),
-            separator,
-            item("Update lmp", lambda: self.update(), enabled=idle, visible=lambda _: update.installed()),
             separator,
             item(lambda _: f"Close {self.idle_sessions()} idle Claude session{'s' * (self.idle_sessions() != 1)}",
                  lambda: self.act("close-idle"), enabled=lambda _: self.idle_sessions() > 0 and idle(_),

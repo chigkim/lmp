@@ -1,7 +1,83 @@
 import argparse
+import json
+import subprocess
 import sys
+from types import SimpleNamespace
+
+import pytest
 
 from lmp import tray, update
+
+
+REPO = "https://github.com/chigkim/lmp"
+OLD, NEW = "a" * 40, "b" * 40
+
+
+@pytest.mark.parametrize(("revision", "ref"), [(None, "HEAD"), ("main", "refs/heads/main")])
+def test_git_source_requires_a_uv_tool_install_and_reads_its_installed_commit(monkeypatch, tmp_path, revision, ref):
+    vcs = {"vcs": "git", "commit_id": OLD}
+    if revision:
+        vcs["requested_revision"] = revision
+    direct_url = json.dumps({"url": REPO, "vcs_info": vcs})
+    dist = SimpleNamespace(read_text=lambda name: direct_url if name == "direct_url.json" else None)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(update.metadata, "distribution", lambda name: dist)
+    assert update.git_source() is None
+    (tmp_path / "uv-receipt.toml").touch()
+    assert update.git_source() == (REPO, ref, OLD)
+    dist.read_text = lambda name: None
+    assert update.git_source() is None
+
+
+@pytest.mark.parametrize(("code", "output", "expected"), [
+    (0, f"{NEW}\tHEAD\n", True),
+    (0, f"{OLD}\tHEAD\n", False),
+    (0, f"{NEW}\trefs/heads/HEAD\n", False),
+    (0, "not-a-commit\tHEAD\n", False),
+    (128, "", False),
+])
+def test_update_available_requires_a_different_commit_for_the_tracked_ref(monkeypatch, code, output, expected):
+    def ls_remote(argv, **options):
+        assert argv == ["git", "ls-remote", "--exit-code", "--", REPO, "HEAD"]
+        assert options["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        return subprocess.CompletedProcess(argv, code, stdout=output)
+
+    monkeypatch.setattr(update.subprocess, "run", ls_remote)
+    assert update.available((REPO, "HEAD", OLD)) is expected
+
+
+@pytest.mark.parametrize(("found", "accept", "expected"), [
+    (False, False, ["check"]),
+    (True, False, ["check", "prompt"]),
+    (True, True, ["check", "prompt", "update"]),
+])
+def test_startup_checks_once_and_only_updates_if_the_user_accepts(monkeypatch, found, accept, expected):
+    shown = tray.Tray(argparse.Namespace(host="127.0.0.1", port=1, config="c.toml", plans_every=15.0))
+    shown.icon = SimpleNamespace(HAS_NOTIFICATION=False)
+    calls = []
+    monkeypatch.setattr(tray, "on_main", lambda job: job())
+    monkeypatch.setattr(tray.daemon, "start", lambda args: 0)
+    monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: SimpleNamespace(start=target))
+    monkeypatch.setattr(update, "git_source", lambda: (REPO, "HEAD", OLD))
+    monkeypatch.setattr(update, "available", lambda source: calls.append("check") or found)
+    monkeypatch.setattr(tray, "confirm_update", lambda: calls.append("prompt") or accept)
+    monkeypatch.setattr(shown, "show", lambda **kwargs: None)
+
+    def upgrade():
+        assert not shown.busy.locked()
+        calls.append("update")
+
+    monkeypatch.setattr(shown, "update", upgrade)
+    shown.act("start")
+    assert calls == expected
+    assert "Update lmp" not in [item.text for item in shown.menu().items]
+
+
+def test_an_updater_relaunch_does_not_offer_another_update(monkeypatch):
+    shown = tray.Tray(argparse.Namespace(host="127.0.0.1", port=1, config="c.toml", plans_every=15.0,
+                                          updated="update failed: no network", update_failed=True))
+    monkeypatch.setattr(update, "git_source", lambda: pytest.fail("should not check on updater relaunch"))
+    shown.check_update()
 
 
 def test_the_helper_runs_uv_then_starts_the_gateway_and_the_tray_saying_how_it_went(monkeypatch):

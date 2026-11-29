@@ -36,6 +36,8 @@ Point any OpenAI-compatible client at `http://127.0.0.1:8797/v1`, with `lm-proxy
 
 The icon appears in the Windows notification area or the macOS menu bar. Its menu shows plan usage and reports startup and provider errors. Choose `Quit` to stop the gateway and all of its Claude sessions, including active ones.
 
+For a Git installation made with `uv tool install`, the tray uses `git` on `PATH` to check for a different commit at startup. If it finds one, it asks whether to update now or leave it until a later launch.
+
 On Windows, `lmp` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. If upgrading from a version that used `lmp-tray`, update existing shortcuts to point to `lmp`.
 
 On macOS, run `lmp &` from a terminal, or add it to Login Items.

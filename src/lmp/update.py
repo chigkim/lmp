@@ -10,10 +10,15 @@ It runs on the tool's own interpreter, which uv leaves in place, and imports onl
 library alone; -I keeps the folder it starts in off sys.path.
 """
 import argparse
+import json
+import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
+from importlib import metadata
+from urllib.parse import urlsplit
 
 from . import daemon
 from .home import HOME
@@ -23,9 +28,46 @@ WAIT = 30  # seconds for the tray to quit
 UPGRADE = 300  # seconds for uv
 
 
-def installed():
-    """Whether this interpreter is a `uv tool install`'s, the only kind `uv tool upgrade lmp` changes."""
-    return (pathlib.Path(sys.prefix) / "uv-receipt.toml").exists()
+def git_source():
+    """The repo, tracked ref and commit recorded for a uv-managed Git installation, if any."""
+    if not (pathlib.Path(sys.prefix) / "uv-receipt.toml").is_file():
+        return None
+    try:
+        info = json.loads(metadata.distribution("lmp").read_text("direct_url.json") or "{}")
+        url = info["url"]
+        remote = urlsplit(url)
+        vcs = info["vcs_info"]
+        commit = vcs["commit_id"]
+        revision = vcs.get("requested_revision")
+        if remote.scheme not in ("https", "ssh") or not remote.hostname or vcs["vcs"] != "git":
+            return None
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+            return None
+        ref = revision or "HEAD"
+        if ref != "HEAD" and not ref.startswith("refs/heads/"):
+            ref = f"refs/heads/{ref}"
+        return url, ref, commit
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, metadata.PackageNotFoundError):
+        return None
+
+
+def available(source):
+    """Check the tracked branch without fetching or installing anything. An unverified update stays hidden."""
+    url, ref, installed = source
+    flags = subprocess.CREATE_NO_WINDOW if daemon.WINDOWS else 0
+    try:
+        done = subprocess.run(["git", "ls-remote", "--exit-code", "--", url, ref], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=10, creationflags=flags,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if done.returncode != 0:
+        return False
+    for line in done.stdout.splitlines():
+        commit, _, name = line.partition("\t")
+        if name == ref and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+            return commit != installed
+    return False
 
 
 def summary(lines):
