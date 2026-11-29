@@ -26,16 +26,7 @@ Then install lmp.
 uv tool install git+https://github.com/chigkim/lmp
 ```
 
-| Command | What it does |
-| --- | --- |
-| `lmp [run]` | Serve in this console until Ctrl-C. |
-| `lmp start` | Serve in the background; returns once it is listening. |
-| `lmp stop` | Stop the background gateway and everything it started. |
-| `lmp status` | Exit 0 when running, 3 when not. |
-| `lmp models` | The models each harness lists, as `/v1/models` would; the gateway need not be running. |
-| `lmp-tray` | A tray icon that starts, stops and watches the gateway, and shows what each plan has left. |
-
-It serves `/v1/responses`, `/v1/chat/completions` and `/v1/models`.
+Launch `lmp` to open the tray app and start the gateway. It serves `/v1/responses`, `/v1/chat/completions` and `/v1/models`.
 
 The host, port, API key and logging can be configured in `~/.lmp/config.toml`. The `GATEWAY_API_KEY` environment variable overrides the API key.
 
@@ -43,8 +34,8 @@ Point any OpenAI-compatible client at `http://127.0.0.1:8797/v1`, with `lm-proxy
 
 ## Tray
 
-`lmp-tray` puts an icon in the Windows notification area or the macOS menu bar.
+The icon appears in the Windows notification area or the macOS menu bar. Its menu shows plan usage and reports startup and provider errors. Choose `Quit tray and stop gateway` to stop the gateway and all of its Claude sessions, including active ones.
 
-On Windows, `lmp-tray` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login.
+On Windows, `lmp` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. If upgrading from a version that used `lmp-tray`, update existing shortcuts to point to `lmp`.
 
-On macOS, run `lmp-tray &` from a terminal, or add it to Login Items.
+On macOS, run `lmp &` from a terminal, or add it to Login Items.

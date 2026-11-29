@@ -11,11 +11,8 @@ dependencies = [
     "pystray>=0.19.5",
 ]
 
-[project.scripts]
-lmp = "lmp:main"
-
 [project.gui-scripts]
-lmp-tray = "lmp.tray:main"
+lmp = "lmp.tray:main"
 
 [dependency-groups]
 dev = ["pytest"]

@@ -1,29 +1,20 @@
-"""lmp-tray: a tray icon on Windows and macOS that starts, stops and watches the background gateway.
+"""lmp: a tray icon on Windows and macOS that starts, stops and watches the background gateway.
 
-    lmp-tray [--host ADDR] [--port N] [--config PATH] [--plans-every MINUTES]
+    lmp [--host ADDR] [--port N] [--config PATH] [--plans-every MINUTES]
 
-The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while a
-start or stop runs, and grey when it is stopped. The menu's one Start/Stop item starts it as `lmp start` does when it is
-stopped and stops it as `lmp stop` does when it runs, and the menu opens its console log and config.toml. Its `Host: URL` line copies the gateway's URL when
-clicked. Quitting the tray leaves the gateway as it is.
+The tray starts the gateway when it opens, or uses the existing gateway if it is already running. Quitting from the tray menu stops the gateway and all its Claude sessions, including active ones.
 
-Installed with `uv tool install`, the menu also has Update lmp: it stops the gateway, quits, and leaves lmp.update to
-run `uv tool upgrade lmp`, start the gateway again if it was running, and start the tray, which says how it went.
+The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while it starts or stops, and grey when it is stopped. The menu opens the console log and config.toml, and its `Host: URL` line copies the gateway's URL.
 
-The address and port are config.toml's [proxy] host and port, as for `lmp`, unless --host or --port is given. They are
-read when the tray starts and on Start.
+Installed with `uv tool install`, the menu also has Update lmp: it stops the gateway, quits, and leaves lmp.update to run `uv tool upgrade lmp` and relaunch the tray, which starts the gateway and says how the update went.
+
+The tray reads the host and port from config.toml's [proxy] section on startup, as `lmp` does, unless --host or --port is given.
 
 While the gateway runs, the menu offers to close its idle Claude sessions, each a `claude` process; busy ones, mid-reply
-or waiting on tools their client runs, are left alone. Closing one only costs its next request a fresh start; Stop
-closes them all. The Codex side keeps no process to close. A command's output is a notification; the menu shows it only
-when the command failed.
+or waiting on tools their client runs, are left alone by that menu item. Closing an idle session only costs its next request a fresh start. The Codex side keeps no session process to close. The menu reports command failures.
 
 The menu also lists what the Claude and Codex plans' windows have left: percent left, and when each resets. They are
-read when the tray starts, on Start, every 15 minutes unless --plans-every says otherwise, and on a click
-of the `Refreshed Plans 5m ago` line. Which
-providers list models is asked when the tray starts and on Start; a provider that lists none gets no plan
-lines, and with no Claude no session item either. If neither lists any, both are shown, saying why they cannot be read. Codex costs nothing to read; Claude
-costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
+read when the tray starts, every 15 minutes unless --plans-every says otherwise, and when the `Refreshed Plans 5m ago` line is clicked. The tray checks which providers list models on startup. A provider that lists none gets no plan lines, and without Claude there is no session item. If neither lists any, both are shown, saying why they cannot be read. Codex costs nothing to read; Claude costs nothing while its usage endpoint answers, and a one-word Haiku call when it does not.
 """
 import argparse
 import contextlib
@@ -80,6 +71,7 @@ class Tray:
         self.wake = threading.Event()
         self.shown = set(PLANS.values())  # the plans whose provider lists models; both until that is known
         self.find = True  # ask which providers list models before the next reading
+        self.provider_errors = {}
 
     def reconfigure(self):
         """Take up config.toml's host and port; a config.toml that cannot be read keeps the last and says why."""
@@ -159,6 +151,7 @@ class Tray:
         icon.visible = True
         if self.said and icon.HAS_NOTIFICATION:  # how the update that started this tray went
             icon.notify(self.said[:255], "lmp update")
+        self.act("start")
         threading.Thread(target=self.watch_plans, daemon=True).start()
         while not self.stopping.is_set():
             try:
@@ -180,14 +173,18 @@ class Tray:
             head += f"; the last refresh failed: {self.problem}"
         if not self.report:
             return [head]
-        return [head] + [window_line(label, window) for label, window in plans.labelled(self.report)] + \
-            plans.unread(self.report)
+        return [head] + [window_line(label, window) for label, window in plans.labelled(self.report)]
+
+    def provider_alerts(self):
+        alerts = {line.partition(":")[0]: line for line in plans.unread(self.report or [])}
+        return {**alerts, **self.provider_errors}
 
     def read_plans(self):
         """Read every plan now, unless a reading is already going; the last reading is kept if this one fails."""
         if not self.reading.acquire(blocking=False):
             return
         try:
+            previous = self.provider_alerts()
             self.redraw()
             if self.find:
                 self.find = False
@@ -199,14 +196,26 @@ class Tray:
         finally:
             self.reading.release()
         self.redraw()
+        for name, error in self.provider_alerts().items():
+            if error != previous.get(name) and self.icon.HAS_NOTIFICATION:
+                self.icon.notify(error[:255], "lmp")
 
     def available(self):
-        """The plans whose provider lists at least one model; every plan when none does, so the menu says why."""
+        """Record provider errors and select plans whose provider lists models, or both if neither does."""
         try:
             found = daemon.listed()
-        except Exception:
-            return set(PLANS.values())
-        return {PLANS[p] for p, names in found.items() if isinstance(names, list) and names} or set(PLANS.values())
+        except Exception as problem:
+            found = dict.fromkeys(PLANS, problem)
+        shown, errors = set(), {}
+        for provider, name in PLANS.items():
+            models = found.get(provider)
+            if isinstance(models, list) and models:
+                shown.add(name)
+            else:
+                detail = str(models) if isinstance(models, BaseException) else "no models found"
+                errors[name] = f"{name}: could not list models: {detail}"
+        self.provider_errors = errors
+        return shown or set(PLANS.values())
 
     def watch_plans(self):
         while not self.stopping.is_set():
@@ -215,11 +224,13 @@ class Tray:
             self.wake.clear()
 
     def act(self, command):
-        """Run `lmp start` or `stop`, or close idle sessions, off the menu's thread, and say what it printed."""
+        """Start the gateway, stop it and quit, or close idle sessions, off the menu's thread."""
         def run():
             if not self.busy.acquire(blocking=False):
                 return
             try:
+                if self.stopping.is_set():
+                    return
                 self.show()
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
@@ -228,37 +239,43 @@ class Tray:
                         if command == "close-idle":
                             closed = daemon.asked(self.args, "/lmp/sessions/close-idle", "POST")["closed"]
                             print(f"closed {closed} idle Claude session{'s' * (closed != 1)}")
-                        elif command == "stop":
+                        elif command == "quit":
                             failed = bool(daemon.stop(self.args))
-                        else:  # start, where config.toml says
-                            self.reconfigure()
+                        else:  # start
                             failed = bool(daemon.start(self.args))
-                            self.find = True  # which providers a fresh gateway serves, and so which plans to show
-                            self.wake.set()
                     except Exception as problem:
-                        print(f"{command} failed: {problem}")
+                        print(str(problem) if command == "start" else f"{command} failed: {problem}")
                         failed = True
                 self.said = out.getvalue().strip()
-                self.alert = self.said if failed else ""
+                if command == "start" and failed:
+                    detail = self.said.splitlines()[-1] if self.said else "unknown error"
+                    self.said = f"Could not start gateway: {detail}"
+                if failed or command != "start":
+                    self.alert = self.said if failed else ""
+                if command == "quit" and not failed:
+                    self.close()
+                    return
             finally:
                 self.busy.release()
             self.show(force=True)  # the state may be the same, but what the command said is new
-            if self.said and self.icon.HAS_NOTIFICATION:
+            if self.said and self.icon.HAS_NOTIFICATION and (failed or command != "start"):
                 self.icon.notify(self.said[:255], f"lmp {command}")
         threading.Thread(target=run, daemon=True).start()
 
     def update(self):
-        """Stop the gateway, start lmp.update to upgrade the tool and start both again, and quit."""
+        """Stop the gateway and hand off the upgrade and tray relaunch to lmp.update."""
         def run():
             if not self.busy.acquire(blocking=False):
+                return
+            if self.stopping.is_set():
+                self.busy.release()
                 return
             try:
                 uv = shutil.which("uv")
                 if not uv:
                     raise OSError("uv is not on PATH")
-                was = daemon.running(self.args.port)
                 with contextlib.redirect_stdout(io.StringIO()):
-                    if was and daemon.stop(self.args):
+                    if daemon.stop(self.args):
                         raise OSError(f"could not stop the gateway on port {self.args.port}")
                 given = self.given
                 tray = [sys.executable, "-I", "-m", "lmp.tray", "--config", given.config,
@@ -266,8 +283,6 @@ class Tray:
                 tray += ["--host", given.host] * (given.host is not None)
                 tray += ["--port", str(given.port)] * (given.port is not None)
                 helper = [daemon.python(), "-I", "-m", "lmp.update", "--wait", str(os.getpid()), "--uv", uv]
-                if was:
-                    helper += ["--gateway", self.args.host, str(self.args.port), str(self.args.config)]
                 update.LOG.parent.mkdir(parents=True, exist_ok=True)
                 with open(update.LOG, "w", encoding="utf-8") as out:
                     daemon.spawn(helper + ["--"] + tray, out)
@@ -278,19 +293,18 @@ class Tray:
                 if self.icon.HAS_NOTIFICATION:
                     self.icon.notify(self.said[:255], "lmp update")
                 return
-            on_main(lambda: self.quit(self.icon))  # busy stays held: nothing else runs while the tray goes
+            self.close()  # busy stays held: nothing else runs while the tray goes
         threading.Thread(target=run, daemon=True).start()
 
-    def quit(self, icon):
+    def close(self):
         self.stopping.set()
         self.wake.set()
-        icon.stop()
+        on_main(self.icon.stop)
 
     def menu(self):
         import pystray
         item, separator = pystray.MenuItem, pystray.Menu.SEPARATOR
-        up = lambda _: self.state in ("running", "not answering")
-        idle = lambda _: self.state != "busy"
+        idle = lambda _: self.state is not None and not self.busy.locked() and not self.stopping.is_set()
 
         def plan(n):
             # Enabled with no action, so a screen reader reads the line rather than calling it unavailable. The first
@@ -300,16 +314,19 @@ class Tray:
             if n == 0:
                 return item(text, lambda: self.wake.set(), enabled=lambda _: not self.reading.locked(), visible=visible)
             return item(text, None, visible=visible)
+        def provider_error(name):
+            def text(_):
+                return self.provider_alerts().get(name, "").split("\n", 1)[0][:100]
+            return item(text, None, visible=lambda _: bool(text(None)))
+
         return pystray.Menu(
-            item(lambda _: self.status(), None, visible=lambda _: self.state not in ("running", "stopped")),
             item(lambda _: self.alert.splitlines()[-1][:100] if self.alert else "", None,
                  visible=lambda _: bool(self.alert)),
+            item(lambda _: self.status(), None, visible=lambda _: self.state == "not answering" and not self.alert),
+            *(provider_error(name) for name in PLANS.values()),
             separator,
             *(plan(n) for n in range(PLAN_LINES)),
             separator,
-            # One item: Stop while the gateway runs, Start while it is stopped, disabled while a command runs
-            item(lambda _: "Stop" if up(_) else "Start", lambda: self.act("stop" if up(None) else "start"),
-                 enabled=lambda _: up(_) or self.state == "stopped", default=True),
             item("Update lmp", lambda: self.update(), enabled=idle, visible=lambda _: update.installed()),
             separator,
             item(lambda _: f"Close {self.idle_sessions()} idle Claude session{'s' * (self.idle_sessions() != 1)}",
@@ -322,7 +339,7 @@ class Tray:
             item("Open config.toml", lambda: opened(self.args.config),
                  enabled=lambda _: os.path.exists(self.args.config)),
             separator,
-            item("Quit tray (the gateway keeps running)", self.quit),
+            item("Quit tray and stop gateway", lambda: self.act("quit"), enabled=idle),
         )
 
     def run(self):
@@ -332,7 +349,7 @@ class Tray:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="lmp-tray", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="lmp", description=__doc__.split("\n")[0])
     parser.add_argument("--host", help="the address to listen on (default: [proxy] host in config.toml, else 127.0.0.1)")
     parser.add_argument("--port", type=int, help="the port to listen on (default: [proxy] port in config.toml, else 8797)")
     parser.add_argument("--config", default=str(HOME / "config.toml"), help="settings file (default: ~/.lmp/config.toml)")

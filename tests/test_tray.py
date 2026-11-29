@@ -28,20 +28,21 @@ def test_the_menu_lists_each_window_and_each_plan_that_could_not_be_read(monkeyp
     shown = made()
     shown.state = "stopped"
     shown.read_plans()
-    head, codex, claude = shown.plan_lines()
+    head, codex = shown.plan_lines()
     assert head == "Refreshed Plans just now"
     assert codex.startswith("Codex 5h, 30%, in 2h") and ", at " in codex
-    assert claude == "Claude: could not ask: no answer"
     assert shown.icon.title == "stopped"
     menu = shown.menu()
-    assert not menu.items[0].visible  # the stopped status is tooltip-only
-    plan_items = [item for item in menu.items if item.text in (head, codex, claude)]
-    assert len(plan_items) == 3 and not any(item.visible for item in plan_items)
+    labels = [item.text for item in menu]
+    assert "stopped" not in labels
+    assert "Claude: could not ask: no answer" in labels
+    plan_items = [item for item in menu.items if item.text in (head, codex)]
+    assert len(plan_items) == 2 and not any(item.visible for item in plan_items)
     shown.state = "running"
     shown.redraw()
     assert shown.icon.title == "Codex 5h 30%"
-    assert not menu.items[0].visible
     assert all(item.visible for item in plan_items)
+    assert not {"Start", "Stop", "Listening", "checking..."}.intersection(item.text for item in menu)
 
 
 def test_a_failed_reading_keeps_the_last_one_and_says_why(monkeypatch):
@@ -134,7 +135,18 @@ def test_only_a_failed_command_is_shown_in_the_menu(monkeypatch):
     assert shown.said and shown.alert == ""
     monkeypatch.setattr(tray.daemon, "start", lambda args: print("the gateway exited with code 1") or 1)
     shown.act("start")
-    assert shown.alert == "the gateway exited with code 1"
+    assert shown.alert == "Could not start gateway: the gateway exited with code 1"
+    assert shown.alert in [item.text for item in shown.menu()]
+
+
+def test_a_failed_quit_leaves_the_tray_open(monkeypatch):
+    monkeypatch.setattr(tray.daemon, "running", lambda port: None)
+    monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
+    monkeypatch.setattr(tray.daemon, "stop", lambda args: print("could not stop the gateway") or 1)
+    shown = made()
+    shown.act("quit")
+    assert shown.alert == "could not stop the gateway"
+    assert not shown.stopping.is_set()
 
 
 def test_only_the_plans_whose_provider_lists_models_are_read_and_shown(monkeypatch):
@@ -144,8 +156,14 @@ def test_only_the_plans_whose_provider_lists_models_are_read_and_shown(monkeypat
                         ["Now", "Codex", plans.line("5h limit:", 70, time.time() + 600)])
     shown = made()
     shown.find = True
+    notified = []
+    shown.icon.HAS_NOTIFICATION = True
+    shown.icon.notify = lambda message, title: notified.append(message)
     shown.read_plans()
     assert read == [("Codex",)] and shown.shown == {"Codex"}
+    error = "Claude: could not list models: not logged in"
+    assert error in [item.text for item in shown.menu()]
+    assert notified == [error]
     assert [line.split(",")[0] for line in shown.plan_lines()[1:]] == ["Codex 5h"]
     shown.counts = {"open": 1, "busy": 0}
     close = next(i for i in shown.menu().items if "idle Claude" in str(i.text))
@@ -153,6 +171,7 @@ def test_only_the_plans_whose_provider_lists_models_are_read_and_shown(monkeypat
     monkeypatch.setattr(tray.daemon, "listed", lambda: (_ for _ in ()).throw(AssertionError("asked again")))
     shown.read_plans()
     assert read[-1] == ("Codex",)  # the providers are asked once, not at every reading
+    assert notified == [error]
 
 
 def test_with_no_provider_listing_models_both_plans_are_read(monkeypatch):

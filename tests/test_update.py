@@ -34,7 +34,7 @@ def test_a_failed_upgrade_still_starts_the_tray_and_says_it_failed(monkeypatch):
 
 
 def test_the_tray_stops_the_gateway_hands_over_to_the_helper_and_quits(monkeypatch, tmp_path):
-    spawned, stopped, quit = [], [], []
+    spawned, stopped, closed = [], [], []
     monkeypatch.setattr(tray.shutil, "which", lambda name: "C:/uv.exe")
     monkeypatch.setattr(tray.daemon, "running", lambda port: 7)
     monkeypatch.setattr(tray.daemon, "stop", lambda args: stopped.append(args.port) or 0)
@@ -46,12 +46,12 @@ def test_the_tray_stops_the_gateway_hands_over_to_the_helper_and_quits(monkeypat
     args = argparse.Namespace(host=None, port=None, config="c.toml", plans_every=15.0)
     shown = tray.Tray(args)
     shown.args = argparse.Namespace(host="127.0.0.1", port=1, config="c.toml", plans_every=15.0)
-    shown.quit = quit.append
+    shown.icon = type("Icon", (), {"stop": lambda self: closed.append(True)})()
     shown.update()
-    assert stopped == [1] and len(quit) == 1
+    assert stopped == [1] and closed == [True]
     helper, tray_command = spawned[0][:spawned[0].index("--")], spawned[0][spawned[0].index("--") + 1:]
     assert helper[:4] == ["py", "-I", "-m", "lmp.update"] and "C:/uv.exe" in helper
-    assert helper[-4:] == ["--gateway", "127.0.0.1", "1", "c.toml"]
+    assert "--gateway" not in helper  # the relaunched tray starts the gateway
     assert tray_command == [sys.executable, "-I", "-m", "lmp.tray", "--config", "c.toml", "--plans-every", "15.0"]
 
 

@@ -35,7 +35,7 @@ def test_a_host_or_port_that_is_not_one_is_refused_by_every_command(tmp_path, ca
     assert str(config) in capsys.readouterr().err
 
 
-def test_the_tray_reads_config_toml_on_start_alone(tmp_path, monkeypatch):
+def test_the_tray_starts_and_stops_the_gateway_on_its_configured_port(tmp_path, monkeypatch):
     config = tmp_path / "config.toml"
     config.write_text("[proxy]\nport = 9000\n", encoding="utf-8")
     running, calls = set(), []
@@ -46,18 +46,21 @@ def test_the_tray_reads_config_toml_on_start_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "stop", lambda args: calls.append(("stop", args.port)) or running.discard(args.port))
     monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
     watched = tray.Tray(argparse.Namespace(host=None, port=None, config=str(config), plans_every=15))
-    watched.icon = type("Icon", (), {"HAS_NOTIFICATION": False, "update_menu": lambda self: None})()
-    config.write_text("[proxy]\nport = 9001\n", encoding="utf-8")
-    assert watched.read() == ("stopped", None) and watched.args.port == 9000  # a check reads no config
-    watched.act("start")
-    config.write_text("[proxy]\nport = 9002\n", encoding="utf-8")
-    watched.act("stop")
-    watched.act("start")
-    config.write_text("[proxy]\nport = 9003\n", encoding="utf-8")
-    watched.act("stop")
-    watched.act("start")
-    assert calls == [("start", 9001), ("stop", 9001), ("start", 9002), ("stop", 9002), ("start", 9003)]
-    assert watched.read() == ("running", 123)
+    watched.icon = type("Icon", (), {"HAS_NOTIFICATION": False, "update_menu": lambda self: None,
+                                     "stop": lambda self: calls.append(("close tray", None))})()
+    monkeypatch.setattr(watched, "watch_plans", lambda: None)
+    quit_item = next(item for item in watched.menu().items if item.text == "Quit tray and stop gateway")
+    assert not quit_item.enabled  # startup has not run yet
+
+    def first_poll(timeout):
+        assert watched.read() == ("running", 123)
+        config.write_text("[proxy]\nport = 9001\n", encoding="utf-8")
+        assert quit_item.enabled
+        quit_item(watched.icon)
+    monkeypatch.setattr(watched.stopping, "wait", first_poll)
+    watched.watch(watched.icon)
+    assert calls == [("start", 9000), ("stop", 9000), ("close tray", None)]
+    assert watched.read() == ("stopped", None)
 
 
 def test_the_tray_says_why_it_cannot_read_config_toml_and_falls_back_to_the_defaults(tmp_path):
