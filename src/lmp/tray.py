@@ -127,9 +127,10 @@ class Tray:
             on_main(lambda: self.draw(picture, title))
 
     def tooltip(self):
+        if self.state != "running":
+            return self.status()
         windows = [f"{label} {window.left}%" for label, window in plans.labelled(self.report)] if self.report else []
-        # No "lmp: " prefix: Windows 11 already puts the app name before the tooltip in the icon's accessible name
-        text = self.status() + ("\n" + ", ".join(windows) if windows else "")
+        text = ", ".join(windows) or "lmp"
         return text if len(text) <= TIP else text[:TIP - 3] + "..."
 
     def draw(self, picture, title):
@@ -151,9 +152,8 @@ class Tray:
             self.icon.notify(said[:255], "lmp")
 
     def status(self):
-        return {"running": "Listening",
-                "not answering": f"pid {self.pid} is not answering on port {self.args.port}",
-                "busy": "working...", "stopped": f"stopped (port {self.args.port})"}.get(self.state, "checking...")
+        return {"not answering": f"pid {self.pid} is not answering on port {self.args.port}",
+                "busy": "working...", "stopped": "stopped"}.get(self.state, "checking...")
 
     def watch(self, icon):
         icon.visible = True
@@ -296,17 +296,17 @@ class Tray:
             # Enabled with no action, so a screen reader reads the line rather than calling it unavailable. The first
             # line, how long ago the plans were read, reads them again when clicked.
             text = lambda _: (self.plan_lines() + [""] * PLAN_LINES)[n]
+            visible = lambda _: self.state == "running" and n < len(self.plan_lines())
             if n == 0:
-                return item(text, lambda: self.wake.set(), enabled=lambda _: not self.reading.locked())
-            return item(text, None, visible=lambda _: n < len(self.plan_lines()))
+                return item(text, lambda: self.wake.set(), enabled=lambda _: not self.reading.locked(), visible=visible)
+            return item(text, None, visible=visible)
         return pystray.Menu(
-            item(lambda _: self.status(), None),
+            item(lambda _: self.status(), None, visible=lambda _: self.state not in ("running", "stopped")),
             item(lambda _: self.alert.splitlines()[-1][:100] if self.alert else "", None,
                  visible=lambda _: bool(self.alert)),
             separator,
             *(plan(n) for n in range(PLAN_LINES)),
             separator,
-            item(lambda _: f"Host: {self.url()}", lambda: self.copy_url()),
             # One item: Stop while the gateway runs, Start while it is stopped, disabled while a command runs
             item(lambda _: "Stop" if up(_) else "Start", lambda: self.act("stop" if up(None) else "start"),
                  enabled=lambda _: up(_) or self.state == "stopped", default=True),
@@ -316,6 +316,7 @@ class Tray:
                  lambda: self.act("close-idle"), enabled=lambda _: self.idle_sessions() > 0 and idle(_),
                  visible=lambda _: isinstance(self.counts, dict) and "Claude" in self.shown),
             separator,
+            item(lambda _: f"Host: {self.url()}", lambda: self.copy_url()),
             item("Open log", lambda: opened(daemon.log_file(self.args.port)),
                  enabled=lambda _: daemon.log_file(self.args.port).exists()),
             item("Open config.toml", lambda: opened(self.args.config),

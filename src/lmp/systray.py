@@ -72,6 +72,24 @@ def accessible():
     pystray_win32.Icon._accessible_focus_patch = True
 
 
+def stable_label():
+    """Register a fixed Windows tray label separately from the changing tooltip."""
+    if sys.platform != "win32":
+        return
+    from pystray._win32 import Icon
+    from pystray._util import win32
+
+    def show(self):
+        # Windows can keep the NIM_ADD tooltip as the accessible name's prefix, including after a display change.
+        self._assert_icon_handle()
+        self._message(win32.NIM_ADD, win32.NIF_MESSAGE | win32.NIF_ICON | win32.NIF_TIP,
+                      uCallbackMessage=win32.WM_NOTIFY, hIcon=self._icon_handle, szTip=self.name)
+        if self.title != self.name:
+            self._update_title()
+
+    Icon._show = show
+
+
 def on_main(job):
     """Run JOB, a change to the icon, where the platform wants it. pystray's macOS backend calls AppKit from whatever
     thread changes the icon, and AppKit takes changes on the main thread only, so there it is handed to the main run
@@ -84,9 +102,10 @@ def on_main(job):
 
 
 def prepared():
-    """Both of the above, before the icon is made."""
+    """Apply the Windows tray workarounds before the icon is made."""
     windowless()
     accessible()
+    stable_label()
 
 
 def copied(text):

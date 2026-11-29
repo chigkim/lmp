@@ -32,7 +32,16 @@ def test_the_menu_lists_each_window_and_each_plan_that_could_not_be_read(monkeyp
     assert head == "Refreshed Plans just now"
     assert codex.startswith("Codex 5h, 30%, in 2h") and ", at " in codex
     assert claude == "Claude: could not ask: no answer"
-    assert shown.icon.title == "stopped (port 1)\nCodex 5h 30%"
+    assert shown.icon.title == "stopped"
+    menu = shown.menu()
+    assert not menu.items[0].visible  # the stopped status is tooltip-only
+    plan_items = [item for item in menu.items if item.text in (head, codex, claude)]
+    assert len(plan_items) == 3 and not any(item.visible for item in plan_items)
+    shown.state = "running"
+    shown.redraw()
+    assert shown.icon.title == "Codex 5h 30%"
+    assert not menu.items[0].visible
+    assert all(item.visible for item in plan_items)
 
 
 def test_a_failed_reading_keeps_the_last_one_and_says_why(monkeypatch):
@@ -50,6 +59,8 @@ def test_a_failed_reading_keeps_the_last_one_and_says_why(monkeypatch):
 
 def test_a_long_tooltip_is_cut_to_what_windows_shows():
     shown = made()
+    shown.state = "running"
+    assert shown.tooltip() == "lmp"
     shown.report = ["Now", "Codex"] + [plans.line("5h limit:", 10, time.time() + 60) for _ in range(20)]
     assert len(shown.tooltip()) == tray.TIP and shown.tooltip().endswith("...")
 
@@ -73,7 +84,7 @@ def test_the_menu_counts_claude_sessions_and_closes_only_the_idle_ones(monkeypat
     monkeypatch.setattr(tray.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: target()})())
     shown = made()
     shown.show()
-    assert shown.status() == "Listening" and shown.idle_sessions() == 3
+    assert shown.state == "running" and shown.idle_sessions() == 3
     shown.act("close-idle")
     assert ("POST", "/lmp/sessions/close-idle") in asked and "stopped" not in asked
     assert shown.said == "closed 3 idle Claude sessions" and shown.alert == ""
@@ -85,6 +96,8 @@ def test_the_host_line_copies_the_gateway_url_and_says_so(monkeypatch):
     shown = made()
     shown.icon.HAS_NOTIFICATION = True
     shown.icon.notify = lambda text, title: said.append(text)
+    labels = [item.text for item in shown.menu()]
+    assert labels[labels.index("Open log") - 1] == "Host: http://127.0.0.1:1/v1"
     shown.copy_url()
     assert copied == ["http://127.0.0.1:1/v1"] and said == ["copied http://127.0.0.1:1/v1"]
     monkeypatch.setattr(tray, "copied", lambda text: (_ for _ in ()).throw(OSError("no clip")))
