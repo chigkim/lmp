@@ -11,6 +11,13 @@ npm i -g @anthropic-ai/claude-code
 npm i -g @openai/codex
 ```
 
+If npm is not available, install Node.js, which includes it:
+
+```bash
+winget install OpenJS.NodeJS  # on Windows
+brew install node             # on macOS
+```
+
 Then log in to your account.
 
 ```bash
