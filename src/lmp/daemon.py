@@ -81,7 +81,9 @@ def log_file(port):
 
 
 def alive(pid):
-    """Whether a process with this pid exists. On Windows os.kill would terminate it, so ask the kernel instead."""
+    """Whether the process is still running. On Windows os.kill would terminate it, so ask the kernel instead."""
+    if pid <= 0:
+        return False
     if WINDOWS:
         import ctypes
         kernel = ctypes.windll.kernel32
@@ -92,6 +94,13 @@ def alive(pid):
         ok = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
         kernel.CloseHandle(handle)
         return bool(ok) and code.value == 259          # STILL_ACTIVE
+    if hasattr(os, "waitid"):
+        try:
+            # kill(pid, 0) still succeeds for our exited child until Popen reaps it.
+            if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                return False
+        except ChildProcessError:  # not our child, or already reaped
+            pass
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -279,17 +288,23 @@ def started(args):
 
 def kill(pid):
     """Stop the gateway at PID and everything it started, and wait for it to go."""
-    if WINDOWS:
-        # /T takes the Claude children with it; Windows has no SIGTERM to let the gateway close them itself.
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        os.killpg(pid, signal.SIGTERM)                 # aiohttp shuts down cleanly on SIGTERM
-    for _ in range(50):
-        if not alive(pid):
-            return
-        time.sleep(0.2)
-    if not WINDOWS:
-        os.killpg(pid, signal.SIGKILL)
+    try:
+        if WINDOWS:
+            # /T takes the Claude children with it; Windows has no SIGTERM to let the gateway close them itself.
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            os.killpg(pid, signal.SIGTERM)             # aiohttp shuts down cleanly on SIGTERM
+        for _ in range(50):
+            if not alive(pid):
+                return
+            time.sleep(0.2)
+        if not WINDOWS:
+            os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # the group already exited
+    except PermissionError:
+        if WINDOWS or alive(pid):
+            raise  # on macOS, signalling a group with only an exited child can return EPERM
 
 
 def stop(args):
