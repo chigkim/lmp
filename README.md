@@ -52,6 +52,8 @@ Point any OpenAI-compatible client at `http://127.0.0.1:8797/v1`, and use `lm-pr
 
 The icon appears in the Windows notification area or the macOS menu bar. Its menu shows plan usage and reports startup and provider errors. Choose `Quit` to stop the gateway and all of its Claude sessions, including active ones.
 
-On Windows, `lmp` is a windowless program: start it from the Start menu's Run box or a shortcut, and put a shortcut in `shell:startup` to start it at login. If you are upgrading from a version that used `lmp-tray`, update existing shortcuts to point to `lmp`.
+On Windows, `lmp` is a windowless program: start it from the Start menu's Run box or a shortcut. If you are upgrading from a version that used `lmp-tray`, update existing shortcuts to point to `lmp`.
 
-On macOS, run `lmp &` from a terminal, or add it to Login Items.
+On macOS, run `lmp &` from a terminal.
+
+To start lmp when you log in, check `Launch at login` in the tray menu; uncheck it to stop. On macOS this installs a LaunchAgent, `~/Library/LaunchAgents/com.chigkim.lmp.plist`, and on Windows an `lmp` entry under the current user's `Run` registry key. The change takes effect at the next login: checking it does not start a second tray, and unchecking it does not stop this one.

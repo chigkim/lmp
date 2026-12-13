@@ -4,7 +4,7 @@
 
 The tray starts the gateway when it opens, or uses the existing gateway if it is already running. Quitting from the tray menu stops the gateway and all its Claude sessions, including active ones.
 
-The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while it starts or stops, and grey when it is stopped. The menu opens the console log and config.toml, and its `Host: URL` line copies the gateway's URL.
+The icon is green while the gateway answers, red when its process lives but its port does not answer, amber while it starts or stops, and grey when it is stopped. The menu opens the console log and config.toml, and its `Host: URL` line copies the gateway's URL. `Launch at login`, checked while it is on, installs or uninstalls starting the tray at login; see lmp.login.
 
 At startup, a Git installation made with `uv tool install` checks the remote branch and offers an update if its commit differs. Accepting stops the gateway and quits the tray, then lmp.update runs `uv tool upgrade lmp` and relaunches the tray, which starts the gateway and says how the update went.
 
@@ -26,7 +26,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import daemon, plans, update
+from . import daemon, login, plans, update
 from .home import HOME
 from .systray import confirm_update, copied, on_main, opened, prepared
 
@@ -290,11 +290,7 @@ class Tray:
                 with contextlib.redirect_stdout(io.StringIO()):
                     if daemon.stop(self.args):
                         raise OSError(f"could not stop the gateway on port {self.args.port}")
-                given = self.given
-                tray = [sys.executable, "-I", "-m", "lmp.tray", "--config", given.config,
-                        "--plans-every", str(given.plans_every)]
-                tray += ["--host", given.host] * (given.host is not None)
-                tray += ["--port", str(given.port)] * (given.port is not None)
+                tray = self.command()
                 helper = [daemon.python(), "-I", "-m", "lmp.update", "--wait", str(os.getpid()), "--uv", uv]
                 update.LOG.parent.mkdir(parents=True, exist_ok=True)
                 with open(update.LOG, "w", encoding="utf-8") as out:
@@ -308,6 +304,34 @@ class Tray:
                 return
             self.close()  # busy stays held: nothing else runs while the tray goes
         threading.Thread(target=run, daemon=True).start()
+
+    def command(self):
+        """The command that starts this tray again, with the options it was given."""
+        given = self.given
+        tray = [sys.executable, "-I", "-m", "lmp.tray", "--config", given.config,
+                "--plans-every", str(given.plans_every)]
+        tray += ["--host", given.host] * (given.host is not None)
+        tray += ["--port", str(given.port)] * (given.port is not None)
+        return tray
+
+    def toggle_login(self):
+        """Install or uninstall launching this tray at login. The checkmark shows success, and macOS announces the new
+        login item itself, so only a failure is notified."""
+        try:
+            if login.enabled():
+                login.disable()
+                said = "lmp will not launch at login"
+            else:
+                login.enable(self.command())
+                said = "lmp will launch at login"
+            if self.alert.startswith("launch at login failed: "):
+                self.alert = ""
+        except Exception as problem:
+            said = self.alert = f"launch at login failed: {problem}"
+        self.said = said
+        self.redraw()
+        if self.alert == said and self.icon.HAS_NOTIFICATION:
+            self.icon.notify(said[:255], "lmp")
 
     def close(self):
         self.stopping.set()
@@ -349,6 +373,8 @@ class Tray:
                  enabled=lambda _: daemon.log_file(self.args.port).exists()),
             item("Open config.toml", lambda: opened(self.args.config),
                  enabled=lambda _: os.path.exists(self.args.config)),
+            item("Launch at login", lambda: self.toggle_login(), checked=lambda _: login.enabled(),
+                 visible=login.supported()),
             separator,
             item("Quit", lambda: self.act("quit"), enabled=idle),
         )

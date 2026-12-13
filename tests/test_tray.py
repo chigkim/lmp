@@ -177,3 +177,45 @@ def test_only_the_plans_whose_provider_lists_models_are_read_and_shown(monkeypat
 def test_with_no_provider_listing_models_both_plans_are_read(monkeypatch):
     monkeypatch.setattr(tray.daemon, "listed", lambda: {"anthropic": [], "openai": OSError("no login")})
     assert made().available() == {"Claude", "Codex"}
+
+
+def test_launch_at_login_installs_the_tray_command_and_uninstalls_it(monkeypatch, tmp_path):
+    import plistlib
+    from lmp import login
+    monkeypatch.setattr(login.sys, "platform", "darwin")
+    monkeypatch.setattr(login, "AGENT", tmp_path / "LaunchAgents" / "com.chigkim.lmp.plist")
+    monkeypatch.setattr(login, "HOME", tmp_path / "lmp")
+    shown = made()
+    item = next(i for i in shown.menu().items if i.text == "Launch at login")
+    assert item.visible and not item.checked
+    shown.toggle_login()
+    agent = plistlib.loads(login.AGENT.read_bytes())
+    assert agent["ProgramArguments"] == shown.command() and agent["RunAtLoad"] and "KeepAlive" not in agent
+    assert item.checked and shown.said == "lmp will launch at login"
+    shown.toggle_login()
+    assert not login.AGENT.exists() and not item.checked and shown.said == "lmp will not launch at login"
+
+
+def test_a_failed_launch_at_login_is_shown_in_the_menu(monkeypatch):
+    from lmp import login
+    monkeypatch.setattr(login, "enabled", lambda: False)
+    monkeypatch.setattr(login, "enable", lambda command: (_ for _ in ()).throw(PermissionError("denied")))
+    shown = made()
+    shown.toggle_login()
+    assert shown.alert == "launch at login failed: denied"
+    assert shown.alert in [item.text for item in shown.menu()]
+
+
+def test_launch_at_login_notifies_only_a_failure(monkeypatch):
+    from lmp import login
+    said = []
+    monkeypatch.setattr(login, "enabled", lambda: False)
+    monkeypatch.setattr(login, "enable", lambda command: None)
+    shown = made()
+    shown.icon.HAS_NOTIFICATION = True
+    shown.icon.notify = lambda text, title: said.append(text)
+    shown.toggle_login()
+    assert said == []
+    monkeypatch.setattr(login, "enable", lambda command: (_ for _ in ()).throw(PermissionError("denied")))
+    shown.toggle_login()
+    assert said == ["launch at login failed: denied"]
